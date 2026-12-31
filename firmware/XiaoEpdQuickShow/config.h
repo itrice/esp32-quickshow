@@ -23,6 +23,18 @@
 #define API_BASE_URL  "http://192.168.1.5:5080"
 #endif
 
+// ---------- 扫码配网（AP 模式）----------
+// 连不上 Wi-Fi 或长按 KEY3 3 秒时开启；AP 名称 = 前缀 + MAC 后 4 位
+#ifndef AP_SSID_PREFIX
+#define AP_SSID_PREFIX   "QuickShow"
+#endif
+#ifndef AP_PASSWORD
+#define AP_PASSWORD      "quickshow123"   // 8~63 位，二维码内含此密码
+#endif
+#ifndef PROVISION_KEY_HOLD_MS
+#define PROVISION_KEY_HOLD_MS 3000        // 长按 KEY3 重置并进入配网
+#endif
+
 // ---------- 屏幕 ----------
 #ifndef EPD_WIDTH
 #define EPD_WIDTH     800

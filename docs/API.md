@@ -68,6 +68,18 @@ POST /api/gallery/cache/clear
 4. `Invert=true` 可反转黑白极性（若屏幕显示反色时开启）。
 5. 处理结果按 id 缓存；目录内文件变化时自动失效重建。
 
+## 6. 设备配网接口（仅 AP 模式）
+
+连不上 Wi-Fi 或长按 KEY3 3 秒后，ESP32 开启 `QUICKSHOW-XXXX` 热点（AP IP `192.168.4.1`），提供以下接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/` | 配网页，列出附近 2.4GHz 网络供选择 |
+| `POST` | `/save` | 表单字段 `ssid`、`pass`、`api`；校验后写入 NVS 并重启设备。非法参数返回 400 |
+| 任意未匹配 | `302` → `/` | Captive Portal 重定向（配合 DNSServer 通配解析） |
+
+二维码内容为 `WIFI:T:WPA;S:<AP名>;P:<AP密码>;;`，手机相机扫码可一键加入设备 AP。NVS 保存的配置优先于编译期 `config.h` / `config.local.h`。
+
 ## ESP32 调用流程
 
 ```

@@ -15,7 +15,31 @@ cd firmware
 python -m platformio run -t upload --upload-port COM5
 python -m platformio device monitor --port COM5 --baud 115200
 ```
-`platformio.ini` 已声明依赖，并用 `src_dir = XiaoEpdQuickShow` 指定源码目录。若 `board = seeed_xiao_esp32s3` 不被你的 platform 版本识别，改用 `esp32s3dev` 并配置上传端口。
+`platformio.ini` 已声明依赖（`GxEPD2`、`ArduinoJson`、`QRCode`），并用 `src_dir = XiaoEpdQuickShow` 指定源码目录。若 `board = seeed_xiao_esp32s3` 不被你的 platform 版本识别，改用 `esp32s3dev` 并配置上传端口。
+
+## 扫码配网（AP + 二维码 + NVS）
+
+固件启动时按以下顺序获取配置：
+
+1. 读取 NVS（Preferences，namespace `quickshow`）中已保存的 `ssid` / `pass` / `api`；
+2. NVS 为空则回退编译期 `config.h` / `config.local.h`；
+3. Wi-Fi 连不上（或没有有效 SSID）→ 自动进入配网模式。
+
+**手动进入配网**：按住 **KEY3（D2）3 秒**，清除 NVS 并重启进入配网模式。
+
+配网模式流程：
+
+```
+设备开启 AP "QUICKSHOW-XXXX" / "quickshow123" 并在墨水屏显示二维码
+  → 手机相机扫屏幕二维码，一键加入该 AP
+  → 浏览器自动弹出（或手动打开 http://192.168.4.1）
+  → 选择 2.4GHz Wi-Fi、填密码与后端地址（如 http://192.168.1.5:5080）
+  → 提交后写入 NVS，设备重启并自动连网
+```
+
+- 二维码为标准 `WIFI:T:WPA;S:<AP名>;P:<AP密码>;;` 格式，iOS / Android 相机可直接识别。
+- AP 名称前缀与密码由 `config.h` 的 `AP_SSID_PREFIX`、`AP_PASSWORD` 控制，可在 `config.local.h` 覆盖。
+- NVS 配置优先于编译期默认值，因此通过配网页换 Wi-Fi 后**无需重新烧录**。
 
 ## 配置（烧录前必改）
 
@@ -72,7 +96,7 @@ KEY1 → index-1 → 重新拉 raw → 刷新
 KEY2 → index+1 → 重新拉 raw → 刷新
 ```
 
-KEY3/KEY4 已在 `onKey()` 中预留分支，目前不动作。
+KEY3 长按 3 秒重置配网，KEY4 预留。
 
 ## 串口调试
 
@@ -88,7 +112,7 @@ KEY3/KEY4 已在 `onKey()` 中预留分支，目前不动作。
 
 | 串口信息 | 含义 / 处理 |
 |---|---|
-| `WiFi FAILED` | 检查 SSID/密码，必须是 2.4GHz |
+| `WiFi FAILED` | 自动进入配网模式；也可用手机长按 KEY3 3 秒重新配网 |
 | `manifest HTTP 0` | 后端没启动，或 IP/端口写错，或电脑防火墙拦截 5080 |
 | `size mismatch` | 后端 `ImageLibrary:Width/Height` 与固件 `EPD_WIDTH/HEIGHT` 不一致 |
 | `raw short read` | 网络不稳，或后端处理图片超时（加大 `http.setTimeout`） |
@@ -99,4 +123,5 @@ KEY3/KEY4 已在 `onKey()` 中预留分支，目前不动作。
 
 - 每次翻页都重新向后端请求 48000 字节并全屏刷新（墨水屏全刷约 1~3 秒），未做本地缓存。
 - 图片数量无硬编码上限，但 manifest 全部存进 ESP32 内存；几百张以上建议后端分页。
-- KEY3/KEY4 未启用。
+- 配网页仅在设备 AP（192.168.4.1）下可访问，无认证；AP 密码可在 `config.local.h` 修改。
+- KEY4 未启用。

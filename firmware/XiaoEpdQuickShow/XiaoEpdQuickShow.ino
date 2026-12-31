@@ -1,17 +1,22 @@
 /*
  * QuickShow - Seeed XIAO ESP32S3 + 7.5" ePaper (800x480)
  *
- * 上电：连 Wi-Fi -> 拉取 manifest -> 显示第 1 张
- * KEY1(D0): 上一张   KEY2(D1): 下一张   KEY3/KEY4: 预留
+ * 配网：连不上 Wi-Fi 或长按 KEY3 3 秒 -> AP 热点 + 墨水屏二维码 -> 手机配网
+ * 正常：读 NVS 配置 -> 连 Wi-Fi -> 拉取 manifest -> 显示第 1 张
+ * KEY1(D0): 上一张   KEY2(D1): 下一张   KEY3(D2) 长按: 重置配网
  *
- * 后端返回的是 1-bit 原始位图（48000 字节），固件无需解码，直接送屏幕。
+ * 后端返回 1-bit 原始位图（48000 字节），固件无需解码，直接送屏幕。
  */
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include <GxEPD2_BW.h>
+#include <qrcode.h>
 #include <vector>
 
 #include "config.h"
@@ -25,6 +30,18 @@ DisplayType display(epd);
 static constexpr size_t FB_BYTES = (EPD_WIDTH / 8) * EPD_HEIGHT;  // 800x480 -> 48000
 static uint8_t framebuf[FB_BYTES];
 
+// ---------------------------------------------------------------- 持久化配置
+static String wifiSsid;
+static String wifiPass;
+static String apiBaseUrl;
+static String apSsid;
+static bool provisioning = false;
+static unsigned long restartAt = 0;
+
+static const byte DNS_PORT = 53;
+static DNSServer dnsServer;
+static WebServer webServer(80);
+
 // ---------------------------------------------------------------- 状态
 static std::vector<String> imageIds;
 static int currentIndex = 0;
@@ -33,14 +50,24 @@ static bool needRender = false;
 static const int keyPins[4] = { PIN_KEY1, PIN_KEY2, PIN_KEY3, PIN_KEY4 };
 static int lastKeyState[4] = { HIGH, HIGH, HIGH, HIGH };
 static unsigned long lastKeyTime[4] = { 0, 0, 0, 0 };
+static unsigned long keyDownAt[4] = { 0, 0, 0, 0 };
+static bool keyLongFired[4] = { false, false, false, false };
 static unsigned long lastWifiCheck = 0;
 
 // ---------------------------------------------------------------- 声明
-void connectWiFi();
+void loadConfig();
+void saveConfig(const String& ssid, const String& pass, const String& api);
+void clearConfig();
+bool connectWiFi();
 void ensureWiFi();
 bool fetchManifest();
 bool fetchRaw(const String& id);
 void renderCurrent();
+void startProvisioning();
+void renderProvisionPage();
+String buildSetupPage();
+String htmlEscape(const String& s);
+void handleSave();
 void handleKeys();
 void onKey(int key);
 
@@ -58,7 +85,16 @@ void setup()
     display.firstPage();
     do { display.fillScreen(GxEPD_WHITE); } while (display.nextPage());
 
-    connectWiFi();
+    loadConfig();
+    if (wifiSsid.isEmpty() || wifiSsid == "YOUR_WIFI_SSID") {
+        Serial.println("[QuickShow] no WiFi config -> provisioning");
+        startProvisioning();
+        return;
+    }
+    if (!connectWiFi()) {
+        startProvisioning();
+        return;
+    }
     if (fetchManifest()) {
         renderCurrent();
     } else {
@@ -69,9 +105,18 @@ void setup()
 // ---------------------------------------------------------------- loop
 void loop()
 {
-    handleKeys();
-    ensureWiFi();
+    if (restartAt && millis() >= restartAt) ESP.restart();
 
+    handleKeys();
+
+    if (provisioning) {
+        dnsServer.processNextRequest();
+        webServer.handleClient();
+        delay(5);
+        return;
+    }
+
+    ensureWiFi();
     if (needRender) {
         needRender = false;
         renderCurrent();
@@ -79,22 +124,59 @@ void loop()
     delay(20);
 }
 
+// ---------------------------------------------------------------- NVS 配置
+void loadConfig()
+{
+    Preferences prefs;
+    prefs.begin("quickshow", true);
+    wifiSsid   = prefs.getString("ssid", "");
+    wifiPass   = prefs.getString("pass", "");
+    apiBaseUrl = prefs.getString("api", "");
+    prefs.end();
+
+    // NVS 没配过则回退到编译期默认值（config.h / config.local.h）
+    if (wifiSsid.isEmpty())   wifiSsid   = WIFI_SSID;
+    if (wifiPass.isEmpty())   wifiPass   = WIFI_PASSWORD;
+    if (apiBaseUrl.isEmpty()) apiBaseUrl = API_BASE_URL;
+    Serial.printf("[QuickShow] config source: %s, API=%s\n",
+                  wifiSsid == WIFI_SSID ? "compiled" : "NVS", apiBaseUrl.c_str());
+}
+
+void saveConfig(const String& ssid, const String& pass, const String& api)
+{
+    Preferences prefs;
+    prefs.begin("quickshow", false);
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", pass);
+    prefs.putString("api", api);
+    prefs.end();
+}
+
+void clearConfig()
+{
+    Preferences prefs;
+    prefs.begin("quickshow", false);
+    prefs.clear();
+    prefs.end();
+}
+
 // ---------------------------------------------------------------- Wi-Fi
-void connectWiFi()
+bool connectWiFi()
 {
     WiFi.mode(WIFI_STA);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    Serial.print("[QuickShow] connecting WiFi");
+    WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+    Serial.printf("[QuickShow] connecting WiFi: %s\n", wifiSsid.c_str());
     int tries = 0;
-    while (WiFi.status() != WL_CONNECTED && tries++ < 60) {
+    while (WiFi.status() != WL_CONNECTED && tries++ < 24) {
         delay(500);
         Serial.print('.');
     }
     if (WiFi.status() == WL_CONNECTED) {
         Serial.printf("\n[QuickShow] IP: %s\n", WiFi.localIP().toString().c_str());
-    } else {
-        Serial.println("\n[QuickShow] WiFi FAILED - check WIFI_SSID / WIFI_PASSWORD");
+        return true;
     }
+    Serial.println("\n[QuickShow] WiFi FAILED");
+    return false;
 }
 
 void ensureWiFi()
@@ -108,6 +190,154 @@ void ensureWiFi()
     }
 }
 
+// ---------------------------------------------------------------- 配网
+void startProvisioning()
+{
+    provisioning = true;
+    uint8_t mac[6];
+    WiFi.macAddress(mac);
+    apSsid = String(AP_SSID_PREFIX) + "-" +
+             String(mac[4], HEX) + String(mac[5], HEX);
+    apSsid.toUpperCase();
+
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(apSsid.c_str(), AP_PASSWORD);
+    IPAddress apIp = WiFi.softAPIP();
+    Serial.printf("[QuickShow] AP: %s / %s, http://%s\n",
+                  apSsid.c_str(), AP_PASSWORD, apIp.toString().c_str());
+
+    dnsServer.start(DNS_PORT, "*", apIp);
+    webServer.on("/", HTTP_GET, []() {
+        webServer.send(200, "text/html; charset=utf-8", buildSetupPage());
+    });
+    webServer.on("/save", HTTP_POST, handleSave);
+    webServer.onNotFound([]() {
+        webServer.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");
+        webServer.send(302, "text/plain", "");
+    });
+    webServer.begin();
+
+    renderProvisionPage();
+}
+
+void renderProvisionPage()
+{
+    // WIFI QR 格式：手机相机扫码可直接加入设备 AP
+    String qrText = "WIFI:T:WPA;S:" + apSsid + ";P:" + String(AP_PASSWORD) + ";;";
+    QRCode qr;
+    std::vector<uint8_t> qrBuf(qrcode_getBufferSize(5));  // version 5 = 37x37
+    int8_t rc = qrcode_initText(&qr, qrBuf.data(), 5, ECC_MEDIUM, qrText.c_str());
+    Serial.printf("[QuickShow] QR init=%d len=%d: %s\n", rc, qrText.length(), qrText.c_str());
+
+    display.firstPage();
+    do {
+        display.fillScreen(GxEPD_WHITE);
+        display.setCursor(40, 30);
+        display.print("QuickShow WiFi Setup");
+        display.setCursor(40, 55);
+        display.print("Scan QR to join AP, then open http://192.168.4.1");
+
+        if (rc == 0) {
+            const int mod = 10;   // 37 * 10 = 370 px
+            const int ox = 40, oy = 90;
+            for (uint8_t y = 0; y < qr.size; y++) {
+                for (uint8_t x = 0; x < qr.size; x++) {
+                    if (qrcode_getModule(&qr, x, y)) {
+                        display.fillRect(ox + x * mod, oy + y * mod, mod, mod, GxEPD_BLACK);
+                    }
+                }
+            }
+        } else {
+            display.setCursor(40, 120);
+            display.print("QR generation failed - join AP manually");
+        }
+
+        const int tx = 440;
+        display.setCursor(tx, 100); display.print("AP SSID : " + apSsid);
+        display.setCursor(tx, 125); display.print("AP PASS : " + String(AP_PASSWORD));
+        display.setCursor(tx, 165); display.print("1. Scan QR with phone camera");
+        display.setCursor(tx, 185); display.print("   to join this AP");
+        display.setCursor(tx, 215); display.print("2. Open http://192.168.4.1");
+        display.setCursor(tx, 235); display.print("   (portal opens automatically)");
+        display.setCursor(tx, 265); display.print("3. Enter home WiFi & API URL");
+        display.setCursor(tx, 285); display.print("4. Device saves and reboots");
+        display.setCursor(tx, 335); display.print("Hold KEY3 3s to reset anytime");
+    } while (display.nextPage());
+}
+
+String htmlEscape(const String& s)
+{
+    String out;
+    out.reserve(s.length() + 16);
+    for (int i = 0; i < s.length(); i++) {
+        char c = s[i];
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '"') out += "&quot;";
+        else out += c;
+    }
+    return out;
+}
+
+String buildSetupPage()
+{
+    String nets;
+    int n = WiFi.scanNetworks(false, true);  // 异步=false, 仅显示= true
+    for (int i = 0; i < n && i < 30; i++) {
+        nets += "<option value=\"" + htmlEscape(WiFi.SSID(i)) + "\"></option>";
+    }
+    WiFi.scanDelete();
+
+    String page = F(
+        "<!doctype html><html lang='zh'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>QuickShow Setup</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:420px;margin:32px auto;padding:0 16px;color:#222}"
+        "h1{font-size:20px}label{display:block;margin:14px 0 4px;font-weight:600}"
+        "input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:1px solid #bbb;border-radius:6px}"
+        "button{margin-top:20px;width:100%;padding:12px;font-size:16px;border:0;border-radius:6px;background:#222;color:#fff}"
+        "p{font-size:13px;color:#666}</style></head><body>"
+        "<h1>QuickShow 配网</h1><p>填写 2.4GHz Wi-Fi 与 mini web site 地址，保存后设备自动重启。</p>"
+        "<form action='/save' method='POST'>"
+        "<label for='ssid'>Wi-Fi 名称（2.4GHz）</label>"
+        "<input id='ssid' name='ssid' list='nets' required autocomplete='off'>"
+        "<datalist id='nets'>");
+    page += nets;
+    page += F(
+        "</datalist><label for='pass'>Wi-Fi 密码</label>"
+        "<input id='pass' name='pass' type='password' autocomplete='off'>"
+        "<label for='api'>后端地址</label>"
+        "<input id='api' name='api' value='");
+    page += htmlEscape(apiBaseUrl);
+    page += F("' required placeholder='http://192.168.1.5:5080'>"
+              "<button type='submit'>保存并重启</button></form></body></html>");
+    return page;
+}
+
+void handleSave()
+{
+    String ssid = webServer.arg("ssid");
+    String pass = webServer.arg("pass");
+    String api  = webServer.arg("api");
+    ssid.trim();
+    api.trim();
+    while (api.endsWith("/")) api.remove(api.length() - 1);
+
+    if (ssid.isEmpty() || (!api.startsWith("http://") && !api.startsWith("https://"))) {
+        webServer.send(400, "text/plain; charset=utf-8", "invalid SSID or API URL");
+        return;
+    }
+
+    saveConfig(ssid, pass, api);
+    Serial.printf("[QuickShow] saved config: ssid=%s api=%s\n", ssid.c_str(), api.c_str());
+    webServer.send(200, "text/html; charset=utf-8",
+                   F("<!doctype html><html lang='zh'><head><meta charset='utf-8'>"
+                     "<title>Saved</title></head><body style='font-family:system-ui;padding:32px'>"
+                     "<h2>配置已保存，设备即将重启并连接 Wi-Fi…</h2></body></html>"));
+    restartAt = millis() + 1500;
+}
+
 // ---------------------------------------------------------------- manifest
 bool fetchManifest()
 {
@@ -115,7 +345,7 @@ bool fetchManifest()
 
     HTTPClient http;
     http.setTimeout(10000);
-    String url = String(API_BASE_URL) + "/api/gallery/manifest";
+    String url = apiBaseUrl + "/api/gallery/manifest";
     Serial.printf("[QuickShow] GET %s\n", url.c_str());
     if (!http.begin(url)) {
         Serial.println("[QuickShow] http.begin failed");
@@ -169,7 +399,7 @@ bool fetchRaw(const String& id)
 
     HTTPClient http;
     http.setTimeout(15000);
-    String url = String(API_BASE_URL) + "/api/gallery/images/" + id + "/raw";
+    String url = apiBaseUrl + "/api/gallery/images/" + id + "/raw";
     if (!http.begin(url)) return false;
 
     int code = http.GET();
@@ -240,10 +470,21 @@ void handleKeys()
     unsigned long now = millis();
     for (int i = 0; i < 4; i++) {
         int state = digitalRead(keyPins[i]);
-        // 下降沿触发，200ms 防抖，避免长按连续翻页
-        if (state == LOW && lastKeyState[i] == HIGH && (now - lastKeyTime[i] > 200)) {
-            lastKeyTime[i] = now;
-            onKey(i);
+        if (state == LOW) {
+            if (lastKeyState[i] == HIGH) {
+                keyDownAt[i] = now;
+                keyLongFired[i] = false;
+                if (now - lastKeyTime[i] > 200) {
+                    lastKeyTime[i] = now;
+                    onKey(i);
+                }
+            } else if (i == 2 && !keyLongFired[i] &&
+                       (now - keyDownAt[i] >= PROVISION_KEY_HOLD_MS)) {
+                keyLongFired[i] = true;
+                Serial.println("[QuickShow] KEY3 long press -> reset & provision");
+                clearConfig();
+                restartAt = millis() + 300;
+            }
         }
         lastKeyState[i] = state;
     }
@@ -261,9 +502,6 @@ void onKey(int key)
             currentIndex = (currentIndex + 1) % imageIds.size();
             needRender = true;
         }
-    } else if (key == 2) {
-        // KEY3 预留：需要时在这里加功能（例如重新拉取 manifest）
-    } else if (key == 3) {
-        // KEY4 预留
     }
+    // KEY3 长按用于重置配网，KEY4 预留
 }

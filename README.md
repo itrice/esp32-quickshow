@@ -2,7 +2,7 @@
 
 Seeed XIAO ESP32S3 + 7.5 寸黑白电子墨水屏的照片轮播系统。仓库分两块独立模块：
 
-- **`firmware/`** — ESP32 S3 Arduino 固件（Wi-Fi、HTTP 拉图、GxEPD2 显示、4 按键）
+- **`firmware/`** — ESP32 S3 Arduino 固件（扫码配网、NVS 持久化、HTTP 拉图、GxEPD2 显示、4 按键）
 - **`web/`** — mini web site（.NET 8 Minimal API + 单页管理 UI + 图片二值化处理）
 
 ```
@@ -22,8 +22,8 @@ firmware/
   platformio.ini              PlatformIO 构建配置
   README.md                   接线表、驱动类选择、烧录与排错
   XiaoEpdQuickShow/
-    XiaoEpdQuickShow.ino      主程序
-    config.h                  可提交的默认配置（占位 Wi-Fi）
+    XiaoEpdQuickShow.ino      主程序（含 AP 配网 / 二维码 / NVS）
+    config.h                  可提交的默认配置（占位 Wi-Fi、AP 参数）
     config.local.h            本地私有配置（gitignore，放 Wi-Fi 密码）
 
 web/
@@ -73,6 +73,8 @@ python tests/make_sample.py
    ```
 3. 串口 115200 确认出现 `manifest OK` 和 `render img0`。
 
+**换 Wi-Fi 无需重烧**：按住 KEY3 3 秒进入配网模式（或连不上 Wi-Fi 时自动进入），手机扫墨水屏二维码加入 `QUICKSHOW-XXXX` 热点，打开 `http://192.168.4.1` 填入新的 2.4GHz Wi-Fi 与后端地址，保存后自动重启并写入 NVS。详见 [firmware/README.md](firmware/README.md#扫码配网ap--二维码--nvs)。
+
 ### 4. 自检
 
 ```bash
@@ -94,4 +96,4 @@ python tests/check_contract.py
 
 - 仅支持 7.5" 800x480 黑白屏；三色屏需要另做红色通道处理。
 - 每页按键翻页都重新下载 + 全屏刷新，无本地缓存。
-- KEY3 / KEY4 保留未定义。
+- KEY3 长按 3 秒用于重置配网，KEY4 预留。

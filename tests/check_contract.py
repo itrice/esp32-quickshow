@@ -188,6 +188,30 @@ finally:
     srv.server_close()
 
 
+# ---------------------------------------------------------------- 6. 扫码配网
+print("\n=== 6. 扫码配网契约 ===")
+pio_ini = read(ROOT / "firmware" / "platformio.ini")
+gitignore = read(ROOT / ".gitignore")
+firmware_readme = read(ROOT / "firmware" / "README.md")
+
+check("platformio.ini 含 QRCode 依赖", "ricmoo/QRCode" in pio_ini)
+for header in ["<qrcode.h>", "<Preferences.h>", "<WebServer.h>", "<DNSServer.h>"]:
+    check(f"固件引用 {header}", header in ino)
+check("二维码使用标准 WIFI:T:WPA 格式", "WIFI:T:WPA;S:" in ino)
+check("配网 AP 路由 / 与 /save", 'webServer.on("/", HTTP_GET' in ino and 'webServer.on("/save", HTTP_POST' in ino)
+check("Captive Portal DNS 重定向", "dnsServer.start(DNS_PORT" in ino and "onNotFound" in ino)
+check("NVS 命名空间 quickshow", 'prefs.begin("quickshow"' in ino)
+check("NVS 配置优先于编译默认值", "loadConfig()" in ino and "prefs.getString" in ino)
+check("NVS 保存 Wi-Fi 与后端地址", "putString(\"ssid\"" in ino and "putString(\"api\"" in ino)
+check("KEY3 长按触发重置配网", "PROVISION_KEY_HOLD_MS" in ino and "KEY3 long press" in ino)
+check("配网配置校验 API URL", 'api.startsWith("http://")' in ino)
+check("配网页对用户输入做 HTML 转义", "htmlEscape" in ino)
+check("保存配置后重启生效", "ESP.restart()" in ino)
+check("AP 名称与密码可配置", "AP_SSID_PREFIX" in config and "AP_PASSWORD" in config)
+check("本地 Wi-Fi 凭据被 git 忽略", "firmware/XiaoEpdQuickShow/config.local.h" in gitignore)
+check("配网流程已写入固件文档", "扫码配网" in firmware_readme and "192.168.4.1" in firmware_readme)
+
+
 # ---------------------------------------------------------------- 汇总
 print("\n=== 汇总 ===")
 failed = [name for name, ok in results if not ok]
