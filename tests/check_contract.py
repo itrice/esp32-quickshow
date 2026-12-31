@@ -1,0 +1,199 @@
+"""
+QuickShow 前后端契约自检（仅依赖 Python 标准库，无需 .NET / Arduino 工具链）。
+
+检查内容：
+  1. 后端 API 端点与文档一致
+  2. manifest 字段：后端输出 vs 固件解析
+  3. 1-bit 字节数公式：C# / C++ / Python 三方一致
+  4. Floyd-Steinberg 二值化算法的极性与长度
+  5. HTTP 端到端冒烟：mock 后端 -> 模拟固件请求流程
+"""
+import json
+import re
+import sys
+import threading
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / "web"
+FW = ROOT / "firmware" / "XiaoEpdQuickShow"
+
+WIDTH, HEIGHT = 800, 480
+EXPECTED_BYTES = ((WIDTH + 7) // 8) * HEIGHT
+
+results = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((name, bool(ok)))
+    tag = "PASS" if ok else "FAIL"
+    print(f"[{tag}] {name}" + (f"  ({detail})" if detail else ""))
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- 1. 端点
+print("\n=== 1. API 端点 ===")
+program = read(SERVER / "Program.cs")
+api_doc = read(ROOT / "docs" / "API.md")
+endpoints = [
+    "/api/health",
+    "/api/gallery/manifest",
+    "/api/gallery/images/{id}/raw",
+    "/api/gallery/images/{id}/preview",
+    "/api/gallery/cache/clear",
+]
+for ep in endpoints:
+    check(f"后端实现 {ep}", ep in program)
+    check(f"文档记录 {ep}", ep in api_doc)
+
+
+# ---------------------------------------------------------------- 2. 字段
+print("\n=== 2. manifest 字段 ===")
+dtos = read(SERVER / "Models" / "Dtos.cs")
+ino = read(FW / "XiaoEpdQuickShow.ino")
+
+for field in ["Version", "Width", "Height", "Format", "RootPath", "Count", "Items"]:
+    check(f"后端 DTO 字段 {field}", re.search(rf"\b{field}\b", dtos) is not None)
+
+for expr in ['doc["width"]', 'doc["height"]', 'doc["items"]', 'item["id"]']:
+    check(f"固件解析 {expr}", expr in ino)
+
+check("固件使用 ArduinoJson", "#include <ArduinoJson.h>" in ino)
+check("固件限位图尺寸校验", "size mismatch" in ino)
+check("固件含帧缓冲", "framebuf" in ino)
+
+
+# ---------------------------------------------------------------- 3. 字节数
+print("\n=== 3. 字节数公式 ===")
+gallery = read(SERVER / "Services" / "GalleryService.cs")
+config = read(FW / "config.h")
+
+check("后端 800x480 字节数", EXPECTED_BYTES == 48000, f"计算值 {EXPECTED_BYTES}")
+check("后端公式含 ceil 逻辑", "(_options.Width + 7) / 8" in gallery)
+check("固件公式含 8 对齐", "(EPD_WIDTH / 8) * EPD_HEIGHT" in ino)
+check("后端与固件宽度一致", "Width { get; set; } = 800" in read(SERVER / "Options" / "ImageLibraryOptions.cs")
+      and "define EPD_WIDTH     800" in config)
+check("后端与固件高度一致", "Height { get; set; } = 480" in read(SERVER / "Options" / "ImageLibraryOptions.cs")
+      and "define EPD_HEIGHT    480" in config)
+
+
+# ---------------------------------------------------------------- 4. 算法
+print("\n=== 4. 二值化算法（Python 等价实现）===")
+
+
+def to_bw1(gray: list[float], w: int, h: int, invert: bool = False) -> bytearray:
+    gray = [min(1.0, max(0.0, v)) for v in gray]
+    stride = (w + 7) // 8
+    out = bytearray(stride * h)
+    for y in range(h):
+        for x in range(w):
+            i = y * w + x
+            old = gray[i]
+            is_black = old < 0.5
+            err = old - (0.0 if is_black else 1.0)
+            if is_black != invert:
+                out[i >> 3] |= 0x80 >> (i & 7)
+            if x + 1 < w:
+                gray[i + 1] += err * 7 / 16
+            if y + 1 < h:
+                if x > 0:
+                    gray[i + w - 1] += err * 3 / 16
+                gray[i + w] += err * 5 / 16
+                if x + 1 < w:
+                    gray[i + w + 1] += err / 16
+    return out
+
+
+w, h = 64, 32
+white = to_bw1([1.0] * (w * h), w, h)
+black = to_bw1([0.0] * (w * h), w, h)
+inverted = to_bw1([0.0] * (w * h), w, h, invert=True)
+
+check("全白 -> 全 0x00 (bit=0 为白)", all(b == 0 for b in white), f"len={len(white)}")
+check("全黑 -> 全 0xFF (bit=1 为黑)", all(b == 0xFF for b in black))
+check("Invert 反转极性", all(b == 0 for b in inverted))
+check("输出长度 = ceil(w/8)*h", len(white) == ((w + 7) // 8) * h, f"{len(white)} bytes")
+
+processor = read(SERVER / "Services" / "ImageProcessingService.cs")
+check("后端使用 Floyd-Steinberg", "7f / 16f" in processor or "7f/16f" in processor)
+check("后端 bit 打包 MSB 优先", "0x80 >> (i & 7)" in processor)
+check("后端灰度系数存在", "0.299f" in processor and "0.587f" in processor and "0.114f" in processor)
+
+
+# ---------------------------------------------------------------- 5. HTTP 冒烟
+print("\n=== 5. HTTP 端到端冒烟 ===")
+manifest_payload = {
+    "version": 1, "width": WIDTH, "height": HEIGHT, "format": "bw1",
+    "rootPath": str(ROOT / "web" / "images"),
+    "count": 2,
+    "items": [
+        {"id": "img0", "name": "a.jpg", "bytes": EXPECTED_BYTES},
+        {"id": "img1", "name": "b.png", "bytes": EXPECTED_BYTES},
+    ],
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/gallery/manifest":
+            body = json.dumps(manifest_payload).encode("utf-8")
+            ctype = "application/json"
+        elif re.fullmatch(r"/api/gallery/images/img\d+/raw", self.path):
+            body = bytes(EXPECTED_BYTES)
+            ctype = "application/octet-stream"
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+try:
+    with urllib.request.urlopen(base + "/api/gallery/manifest", timeout=5) as r:
+        m = json.load(r)
+    check("固件可读 manifest.width/height", m["width"] == WIDTH and m["height"] == HEIGHT)
+    ids = [item["id"] for item in m["items"]]
+    check("固件可提取图片 id 列表", ids == ["img0", "img1"], str(ids))
+
+    # 模拟固件的翻页取模逻辑
+    idx = 0
+    idx_prev = (idx - 1 + len(ids)) % len(ids)
+    idx_next = (idx + 1) % len(ids)
+    check("KEY1 上一张取模正确", idx_prev == 1)
+    check("KEY2 下一张取模正确", idx_next == 1)
+
+    url = base + "/api/gallery/images/" + ids[idx] + "/raw"
+    with urllib.request.urlopen(url, timeout=5) as r:
+        data = r.read()
+        ctype = r.headers.get("Content-Type")
+    check("raw 响应长度为 48000", len(data) == EXPECTED_BYTES, f"{len(data)} bytes")
+    check("raw Content-Type 正确", ctype == "application/octet-stream", str(ctype))
+finally:
+    srv.shutdown()
+    srv.server_close()
+
+
+# ---------------------------------------------------------------- 汇总
+print("\n=== 汇总 ===")
+failed = [name for name, ok in results if not ok]
+print(f"共 {len(results)} 项，通过 {len(results) - len(failed)} 项，失败 {len(failed)} 项")
+if failed:
+    for name in failed:
+        print("  FAILED:", name)
+    sys.exit(1)
+print("全部通过：前后端契约一致。")

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuickShow - 图片服务</title>
+<style>
+  :root { color-scheme: light; --bg:#f5f6f8; --card:#fff; --line:#e3e6ea; --txt:#1f2329; --sub:#646a73; --accent:#2b6cb0; --ok:#2f855a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:18px 28px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  h1 { margin:0; font-size:19px; font-weight:600; }
+  .badge { font-size:12px; padding:3px 10px; border-radius:20px; background:#e8f5ee; color:var(--ok); }
+  .badge.off { background:#fdeaea; color:#c53030; }
+  main { max-width:1180px; margin:0 auto; padding:26px 28px 60px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:18px; }
+  .panel h2 { margin:0 0 12px; font-size:14px; font-weight:600; color:var(--sub); text-transform:uppercase; letter-spacing:.5px; }
+  .kv { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px 24px; }
+  .kv div { display:flex; gap:8px; }
+  .kv span:first-child { color:var(--sub); min-width:72px; }
+  code { background:#f0f2f5; padding:1px 6px; border-radius:4px; font-size:12px; word-break:break-all; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:8px 16px; cursor:pointer; font-size:13px; }
+  button:hover { filter:brightness(1.08); }
+  button.ghost { background:#fff; color:var(--accent); border:1px solid var(--accent); }
+  .bar { display:flex; gap:10px; align-items:center; margin-bottom:16px; flex-wrap:wrap; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:16px; }
+  .item { border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#fff; }
+  .item img { width:100%; aspect-ratio:5/3; object-fit:contain; background:#fafafa; display:block; border-bottom:1px solid var(--line); }
+  .item .body { padding:10px 12px; }
+  .item .name { font-weight:600; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .item .meta { color:var(--sub); font-size:12px; margin-top:4px; }
+  .item a { color:var(--accent); text-decoration:none; font-size:12px; margin-right:10px; }
+  .empty { color:var(--sub); padding:36px; text-align:center; border:1px dashed var(--line); border-radius:8px; }
+  ul.endpoints { margin:0; padding-left:18px; }
+  ul.endpoints li { margin:4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>QuickShow 图片服务</h1>
+  <span class="badge" id="status">检测中...</span>
+  <span style="margin-left:auto;color:var(--sub);font-size:12px">7.5" ePaper / 800x480 / 1-bit</span>
+</header>
+<main>
+  <div class="panel">
+    <h2>ESP32 连接信息</h2>
+    <div class="kv">
+      <div><span>API 根地址</span><code id="baseUrl">-</code></div>
+      <div><span>图片目录</span><code id="rootPath">-</code></div>
+      <div><span>位图规格</span><code id="spec">-</code></div>
+      <div><span>图片数量</span><code id="count">-</code></div>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button id="refresh">刷新列表</button>
+    <button id="clear" class="ghost">清除图片缓存</button>
+    <span style="color:var(--sub);font-size:12px">新增/修改图片后刷新即可，缓存会自动重建</span>
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>图片目录为空。把图片放进配置目录后点击「刷新列表」。</div>
+
+  <div class="panel" style="margin-top:24px">
+    <h2>API 端点</h2>
+    <ul class="endpoints">
+      <li><code>GET /api/gallery/manifest</code> — 图片组元数据（ESP32 启动调用）</li>
+      <li><code>GET /api/gallery/images/{id}/raw</code> — 1-bit 原始字节流（ESP32 显示用）</li>
+      <li><code>GET /api/gallery/images/{id}/preview</code> — 原图预览（本页使用）</li>
+      <li><code>GET /api/health</code> — 健康检查</li>
+      <li><code>POST /api/gallery/cache/clear</code> — 清除转换缓存</li>
+    </ul>
+  </div>
+</main>
+
+<script>
+const base = location.origin;
+const grid = document.getElementById('grid');
+const empty = document.getElementById('empty');
+const status = document.getElementById('status');
+
+document.getElementById('baseUrl').textContent = base;
+
+async function load() {
+  try {
+    const r = await fetch('/api/gallery/manifest');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const m = await r.json();
+    status.textContent = '服务正常';
+    status.classList.remove('off');
+    document.getElementById('count').textContent = m.count;
+    document.getElementById('rootPath').textContent = m.rootPath || '-';
+    document.getElementById('spec').textContent = `${m.width}x${m.height} / ${m.format} / ${Math.ceil(m.width/8)*m.height} B`;
+    grid.innerHTML = '';
+    empty.hidden = m.count > 0;
+    for (const it of m.items) {
+      const card = document.createElement('div');
+      card.className = 'item';
+      card.innerHTML = `
+        <img src="/api/gallery/images/${it.id}/preview" alt="${it.name}">
+        <div class="body">
+          <div class="name" title="${it.name}">${it.name}</div>
+          <div class="meta">${it.id} &middot; ${it.bytes} B</div>
+          <div style="margin-top:8px">
+            <a href="/api/gallery/images/${it.id}/raw" target="_blank">raw</a>
+            <a href="/api/gallery/images/${it.id}/preview" target="_blank">原图</a>
+          </div>
+        </div>`;
+      grid.appendChild(card);
+    }
+  } catch (e) {
+    status.textContent = '服务异常: ' + e.message;
+    status.classList.add('off');
+  }
+}
+
+document.getElementById('refresh').onclick = load;
+document.getElementById('clear').onclick = async () => {
+  await fetch('/api/gallery/cache/clear', { method: 'POST' });
+  await load();
+};
+
+load();
+</script>
+</body>
+</html>

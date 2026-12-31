@@ -1,0 +1,77 @@
+# QuickShow API 契约
+
+后端监听 `http://0.0.0.0:5080`（可在 `appsettings.json` 的 `Urls` 修改）。所有响应均为 UTF-8 JSON，除 `raw` 端点外。
+
+## 1. 图片组元数据
+
+```
+GET /api/gallery/manifest
+```
+
+```json
+{
+  "version": 1,
+  "width": 800,
+  "height": 480,
+  "format": "bw1",
+  "rootPath": "<repo>/web/images",
+  "count": 3,
+  "items": [
+    { "id": "img0", "name": "01.jpg", "bytes": 48000 },
+    { "id": "img1", "name": "02.png", "bytes": 48000 }
+  ]
+}
+```
+
+- `id`：稳定标识，按文件名排序后生成 `img0`、`img1`…；图片增减会重新编号，所以每次翻页前应重新拉取 manifest。
+- `bytes`：单张 1-bit 位图字节数，恒为 `ceil(width/8) * height`。800x480 → **48000 字节**。
+- `format`：`bw1` = 1-bit 黑白，行优先，MSB 在最左，`bit=1` 表示黑点（与 GxEPD2 `drawBitmap` 一致）。
+
+## 2. 1-bit 位图字节流
+
+```
+GET /api/gallery/images/{id}/raw
+```
+
+- `200`：`application/octet-stream`，长度固定 48000 字节，无额外头、无 Base64。
+- `404`：`{"error":"image_not_found","id":"..."}`。
+
+ESP32 直接把响应体读进 `uint8_t framebuffer[48000]` 并交给屏幕驱动，无需任何解码。
+
+## 3. 原图预览（管理 UI 用）
+
+```
+GET /api/gallery/images/{id}/preview
+```
+
+返回原始图片文件，Content-Type 按扩展名推断。ESP32 不需要调用。
+
+## 4. 健康检查
+
+```
+GET /api/health
+→ {"status":"ok","utc":"..."}
+```
+
+## 5. 清除转换缓存
+
+```
+POST /api/gallery/cache/clear
+→ {"cleared":true}
+```
+
+## 图片处理规则
+
+1. 按 `ImageLibrary:Extensions` 扫描 `ImageLibrary:Directory` 顶层目录，文件名排序。
+2. 等比缩放至 800x480：`FitMode=Contain` 留白（默认），`Cover` 居中裁剪填满。
+3. 转灰度后做 Floyd-Steinberg 误差扩散二值化。
+4. `Invert=true` 可反转黑白极性（若屏幕显示反色时开启）。
+5. 处理结果按 id 缓存；目录内文件变化时自动失效重建。
+
+## ESP32 调用流程
+
+```
+上电 → GET /api/health（可选）→ GET /api/gallery/manifest → 显示 items[0]
+key1 → index = (index - 1 + count) % count → GET raw → 显示
+key2 → index = (index + 1) % count       → GET raw → 显示
+```

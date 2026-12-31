@@ -1,0 +1,102 @@
+# ESP32 S3 固件（Seeed XIAO）
+
+## 依赖
+
+**Arduino IDE 方式**
+1. Arduino IDE 2.x，安装 ESP32 开发板包（3.x）。
+2. 库管理器安装：
+   - `GxEPD2`（zinggjm）
+   - `ArduinoJson`（bblanchon，7.x）
+3. 开发板选择：`XIAO ESP32S3`，端口选设备管理器中实际出现的 COM 口（XIAO ESP32S3 原生 USB 串口为 `USB JTAG/serial debug unit`，本机实测 **COM5**；若使用 CH343 转串口则为对应 COM 口）。
+
+**PlatformIO 方式**
+```bash
+cd firmware
+python -m platformio run -t upload --upload-port COM5
+python -m platformio device monitor --port COM5 --baud 115200
+```
+`platformio.ini` 已声明依赖，并用 `src_dir = XiaoEpdQuickShow` 指定源码目录。若 `board = seeed_xiao_esp32s3` 不被你的 platform 版本识别，改用 `esp32s3dev` 并配置上传端口。
+
+## 配置（烧录前必改）
+
+Wi-Fi 密码等私有信息**不要写进 `config.h`**（该文件会提交到 git）。在同目录新建 `config.local.h`（已被 `.gitignore` 忽略）覆盖任意宏：
+
+```c
+#pragma once
+#define WIFI_SSID     "你的2.4G Wi-Fi名"
+#define WIFI_PASSWORD "你的密码"
+#define API_BASE_URL  "http://192.168.1.5:5080"
+```
+
+`config.h` 保存可提交的默认配置（屏幕引脚、驱动类、800x480、占位 Wi-Fi），并使用 `#ifndef` 包裹所有宏，因此 `config.local.h` 可覆盖其中任意项。完整可调项：
+
+| 宏 | 说明 |
+|---|---|
+| `WIFI_SSID` / `WIFI_PASSWORD` | 2.4GHz Wi-Fi（ESP32 不支持 5GHz） |
+| `API_BASE_URL` | 后端电脑的局域网 IP，如 `http://192.168.1.23:5080`，不能用 localhost |
+| `EPD_DRIVER_CLASS` | 屏幕驱动类，见下表 |
+| `EPD_PIN_CS/DC/RST/BUSY` | 屏幕 SPI 引脚 |
+| `PIN_KEY1..4` | 4 个按键引脚 |
+
+**驱动类选择**（按你的 7.5" 屏驱动 IC）：
+- `GxEPD2_750` — 常见 SSD1675 / UC8179C（默认）
+- `GxEPD2_750_T7` — SSD1680 / GDEY075T7
+- `GxEPD2_750_GDEY075T7`
+
+若显示完全不正常，先试另外两个类。若颜色反了，改后端 `appsettings.json` 的 `ImageLibrary:Invert=true`，无需重新烧录。
+
+## 接线参考
+
+| 屏幕 | XIAO |
+|---|---|
+| CS | D5 |
+| DC | D6 |
+| RST | D7 |
+| BUSY | D4 |
+| SCK | D8 (SCK) |
+| MOSI | D9 (MOSI) |
+| GND | GND |
+| 3.3V | 3.3V |
+
+> 如果你用的是 XIAO ePaper Display Board 一体扩展板，屏幕引线已固定，上述 SPI 引脚可能与板载定义不同——以扩展板丝印/原理图为准，只改 `config.h` 的 4 个宏即可，不用动主程序。
+
+按键：一端接 GPIO（D0~D3），另一端接 GND，使用内部上拉，按下为低电平。
+
+## 运行流程
+
+```
+上电 → 白屏清屏 → 连 Wi-Fi → GET /api/gallery/manifest
+     → 校验 width/height 为 800x480 → GET /api/gallery/images/img0/raw
+     → 48000 字节直接写入帧缓冲 → GxEPD2 刷新显示
+KEY1 → index-1 → 重新拉 raw → 刷新
+KEY2 → index+1 → 重新拉 raw → 刷新
+```
+
+KEY3/KEY4 已在 `onKey()` 中预留分支，目前不动作。
+
+## 串口调试
+
+`115200` 波特率。正常启动应看到：
+
+```
+[QuickShow] boot
+[QuickShow] connecting WiFi....
+[QuickShow] IP: 192.168.1.50
+[QuickShow] manifest OK: 2 image(s)
+[QuickShow] render img0 (1/2)
+```
+
+| 串口信息 | 含义 / 处理 |
+|---|---|
+| `WiFi FAILED` | 检查 SSID/密码，必须是 2.4GHz |
+| `manifest HTTP 0` | 后端没启动，或 IP/端口写错，或电脑防火墙拦截 5080 |
+| `size mismatch` | 后端 `ImageLibrary:Width/Height` 与固件 `EPD_WIDTH/HEIGHT` 不一致 |
+| `raw short read` | 网络不稳，或后端处理图片超时（加大 `http.setTimeout`） |
+| 屏幕全白无报错 | 驱动类不对，或屏幕接线错误 |
+| 显示反色 | 后端 `Invert` 改 `true` |
+
+## 已知限制
+
+- 每次翻页都重新向后端请求 48000 字节并全屏刷新（墨水屏全刷约 1~3 秒），未做本地缓存。
+- 图片数量无硬编码上限，但 manifest 全部存进 ESP32 内存；几百张以上建议后端分页。
+- KEY3/KEY4 未启用。

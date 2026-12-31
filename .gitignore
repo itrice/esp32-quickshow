@@ -1,0 +1,26 @@
+# .NET build outputs
+**/bin/
+**/obj/
+
+# PlatformIO build outputs & downloaded toolchains
+.pio/
+firmware/.pio/
+*.elf
+*.bin
+*.map
+
+# Local private firmware config (Wi-Fi credentials, device IP)
+firmware/XiaoEpdQuickShow/config.local.h
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
+*.swp
+
+# PlatformIO generated .ino translation unit
+firmware/XiaoEpdQuickShow/*.ino.cpp
+
+# WorkBuddy project data
+.workbuddy/
