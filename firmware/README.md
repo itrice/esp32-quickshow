@@ -62,7 +62,7 @@ Wi-Fi 密码等私有信息**不要写进 `config.h`**（该文件会提交到 g
 | `EPD_PIN_CS/DC/RST/BUSY/POWER` | 屏幕控制与电源使能引脚 |
 | `PIN_KEY1..4` | 按键引脚；`-1` 表示未连接 |
 
-**驱动类**：GxEPD2 1.6.x 中 `GxEPD2_750` 是 640x384（IL0371），7.5" 800x480（UC8179 / GDEW075T7 / GDEY075T7）应使用 `GxEPD2_750_T7`（默认）。若颜色反了，改后端 `appsettings.json` 的 `ImageLibrary:Invert=true`，无需重新烧录；若 `DEBUG_PIN_SCAN` 设为 1，可串口打印 D0~D10 电平与按键命中用于排查接线。
+**驱动类**：GxEPD2 1.6.x 中 `GxEPD2_750` 是 640x384（IL0371），7.5" 800x480 应使用 `GxEPD2_750_T7` 派生类 `GxEPD2_750_UC8179`（默认）。Seeed 7.5" 屏驱动 IC 为 UC8179，而 `GxEPD2_750_T7` 面向 GD7965，其 `hasFastPartialUpdate=true` 会在全刷后额外写 old RAM(0x26)，可能导致多次翻页后闪烁白屏；派生类将其设为 `false`，每次按键都做干净的全刷（约 4.8 秒）。若颜色反了，改后端 `appsettings.json` 的 `ImageLibrary:Invert=true`，无需重新烧录；若 `DEBUG_PIN_SCAN` 设为 1，可串口打印 D0~D10 电平与按键命中用于排查接线。
 
 ## 硬件引脚（Seeed XIAO ePaper Display Board EE04 / EE05）
 

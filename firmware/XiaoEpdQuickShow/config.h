@@ -47,9 +47,18 @@
 #define EPD_HEIGHT    480
 #endif
 
-// GxEPD2 驱动类：800x480 用 GxEPD2_750_T7 (GDEW075T7 / UC8179)
+// GxEPD2 驱动类：Seeed 7.5" 800x480 屏为 UC8179。
+// GxEPD2_750_T7 面向 GD7965，默认 hasFastPartialUpdate=true 会在全刷后额外写 old RAM(0x26)，
+// 在 UC8179 上可能导致多次翻页后闪烁并白屏。这里关闭快刷，每次都做干净的全刷。
+class GxEPD2_750_UC8179 : public GxEPD2_750_T7
+{
+public:
+    static const bool hasFastPartialUpdate = false;
+    GxEPD2_750_UC8179(int16_t cs, int16_t dc, int16_t rst, int16_t busy)
+        : GxEPD2_750_T7(cs, dc, rst, busy) {}
+};
 #ifndef EPD_DRIVER_CLASS
-#define EPD_DRIVER_CLASS GxEPD2_750_T7
+#define EPD_DRIVER_CLASS GxEPD2_750_UC8179
 #endif
 
 // ---------- EE04 / EE05 硬件引脚（官方原理图 / Seeed_GFX2）----------
