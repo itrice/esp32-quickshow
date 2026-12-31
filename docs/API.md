@@ -17,13 +17,13 @@ GET /api/gallery/manifest
   "rootPath": "<repo>/web/images",
   "count": 3,
   "items": [
-    { "id": "img0", "name": "01.jpg", "bytes": 48000 },
-    { "id": "img1", "name": "02.png", "bytes": 48000 }
+    { "id": "img_a1b2c3d4e5f6", "name": "01.jpg", "bytes": 48000 },
+    { "id": "img_f6e5d4c3b2a1", "name": "02.png", "bytes": 48000 }
   ]
 }
 ```
 
-- `id`：稳定标识，按文件名排序后生成 `img0`、`img1`…；图片增减会重新编号，所以每次翻页前应重新拉取 manifest。
+- `id`：由文件名派生的稳定标识（`img_` + 12 位十六进制哈希，URL 安全），上传或删除其他图片不会导致已有图片 id 变化；`items` 仍按文件名排序。
 - `bytes`：单张 1-bit 位图字节数，恒为 `ceil(width/8) * height`。800x480 → **48000 字节**。
 - `format`：`bw1` = 1-bit 黑白，行优先，MSB 在最左，`bit=1` 表示黑点（与 GxEPD2 `drawBitmap` 一致）。
 
@@ -53,7 +53,29 @@ GET /api/health
 → {"status":"ok","utc":"..."}
 ```
 
-## 5. 清除转换缓存
+## 5. 上传图片（管理 UI 用）
+
+```
+POST /api/gallery/images
+Content-Type: multipart/form-data
+```
+表单字段名为 `files`，可一次传多个文件。限制：单张 ≤ 20MB、一次 ≤ 20 个、扩展名须在 `ImageLibrary:Extensions` 白名单内，且必须通过 ImageSharp 可解码校验。文件名做路径穿越清洗，同名文件自动追加 `_1`、`_2` 后缀，不覆盖已有图片。
+
+成功（含部分成功）：
+```json
+{ "uploaded": 2, "names": ["photo.png", "photo_1.png"], "errors": [] }
+```
+全部失败返回 `400`，`errors` 中列出每项失败原因：`unsupported_type` / `too_large` / `invalid_image_or_io`。其他错误：`no_files`、`too_many_files`、`invalid_content_type`。上传成功后自动重扫目录并清空转换缓存。
+
+## 6. 删除图片（管理 UI 用）
+
+```
+DELETE /api/gallery/images/{id}
+→ {"deleted":true,"name":"photo.png"}
+```
+仅允许删除图片目录内已登记的文件；id 不存在返回 `404 {"error":"image_not_found","id":"..."}`。删除后自动重扫目录并清空缓存。
+
+## 7. 清除转换缓存
 
 ```
 POST /api/gallery/cache/clear
@@ -68,7 +90,7 @@ POST /api/gallery/cache/clear
 4. `Invert=true` 可反转黑白极性（若屏幕显示反色时开启）。
 5. 处理结果按 id 缓存；目录内文件变化时自动失效重建。
 
-## 6. 设备配网接口（仅 AP 模式）
+## 8. 设备配网接口（仅 AP 模式）
 
 连不上 Wi-Fi 或长按 KEY3 3 秒后，ESP32 开启 `QUICKSHOW-XXXX` 热点（AP IP `192.168.4.1`），提供以下接口：
 

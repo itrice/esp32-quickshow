@@ -92,7 +92,7 @@ Wi-Fi 密码等私有信息**不要写进 `config.h`**（该文件会提交到 g
 
 ```
 上电 → 白屏清屏 → 连 Wi-Fi → GET /api/gallery/manifest
-     → 校验 width/height 为 800x480 → GET /api/gallery/images/img0/raw
+     → 校验 width/height 为 800x480 → GET /api/gallery/images/<id>/raw
      → 48000 字节直接写入帧缓冲 → GxEPD2 刷新显示
 KEY1 → index-1 → 重新拉 raw → 刷新
 KEY2 → index+1 → 重新拉 raw → 刷新
@@ -109,7 +109,7 @@ KEY3 长按 3 秒重置配网；EE05 只有 3 个用户按键（第 4 个为板�
 [QuickShow] connecting WiFi....
 [QuickShow] IP: 192.168.1.50
 [QuickShow] manifest OK: 2 image(s)
-[QuickShow] render img0 (1/2)
+[QuickShow] render img_a1b2c3d4e5f6 (1/2)
 ```
 
 | 串口信息 | 含义 / 处理 |

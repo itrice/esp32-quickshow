@@ -31,7 +31,7 @@ web/
   appsettings.json            图片目录、800x480、二值化参数、监听地址
   Program.cs                  API 端点
   Models/ Options/ Services/  DTO、配置、GalleryService / ImageProcessingService
-  wwwroot/index.html          管理页：图片列表 / 预览 / API 速查
+  wwwroot/index.html          管理页：上传 / 删除 / 预览 / API 速查
   images/                     放图片的目录（含 3 张示例 BMP）
 
 docs/API.md                   API 契约
@@ -51,7 +51,7 @@ dotnet restore
 dotnet run
 ```
 
-打开 `http://localhost:5080` 看管理 UI。把图片放进 `web/images/`，页面点「刷新列表」即可。
+打开 `http://localhost:5080` 看管理 UI。可以直接在页面**拖拽/多选上传图片**、**删除图片**、预览原图与 1-bit raw；也可以把图片放进 `web/images/` 后点「刷新列表」。
 
 > 服务监听 `0.0.0.0:5080`（见 `appsettings.json` 的 `Urls`），确保电脑和 ESP32 在同一局域网并放行 5080 入站端口。
 
@@ -71,7 +71,7 @@ python tests/make_sample.py
    cd firmware
    python -m platformio run -t upload --upload-port COM5
    ```
-3. 串口 115200 确认出现 `manifest OK` 和 `render img0`。
+3. 串口 115200 确认出现 `manifest OK` 和 `render img_...`。
 
 **换 Wi-Fi 无需重烧**：按住 KEY3 3 秒进入配网模式（或连不上 Wi-Fi 时自动进入），手机扫墨水屏二维码加入 `QUICKSHOW-XXXX` 热点，打开 `http://192.168.4.1` 填入新的 2.4GHz Wi-Fi 与后端地址，保存后自动重启并写入 NVS。详见 [firmware/README.md](firmware/README.md#扫码配网ap--二维码--nvs)。
 
@@ -86,7 +86,8 @@ python tests/check_contract.py
 ## 关键设计
 
 - **web 端做重活**：图片缩放 + 灰度 + Floyd-Steinberg 抖动 + 1-bit 打包，ESP32 拿到的是 48000 字节可直接送屏幕的数据（`bit=1` 为黑，MSB 在左）。
-- **图片组元数据与数据分离**：`manifest` 给 id 列表，`raw` 按 id 取图；图片增减后下次翻页自动生效。
+- **图片组元数据与数据分离**：`manifest` 给 id 列表，`raw` 按 id 取图；上传/删除后自动重扫目录并清缓存。
+  > 固件只在启动时拉取一次 manifest，上传/删除后需重启 ESP32（或重新上电）才会看到新的图片组。
 - **缓存**：处理结果按 id 缓存在内存，目录文件变化自动失效；也可在 UI 点「清除图片缓存」。
 - **可配置极性**：屏幕显示反色时改 `web/appsettings.json` 的 `Invert`，不用动固件。
 

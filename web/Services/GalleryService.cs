@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Options;
 using QuickShowServer.Models;
 using QuickShowServer.Options;
@@ -9,9 +11,13 @@ public sealed class GalleryService
 {
     private sealed record ImageEntry(string Id, string Name, string Path);
 
+    public const long MaxFileBytes = 20 * 1024 * 1024;
+    public const int MaxFilesPerUpload = 20;
+
     private readonly ImageLibraryOptions _options;
     private readonly ImageProcessingService _processor;
     private readonly string _root;
+    private readonly HashSet<string> _extensions;
     private readonly object _sync = new();
 
     private List<ImageEntry> _items = [];
@@ -24,6 +30,10 @@ public sealed class GalleryService
     {
         _options = options.Value;
         _processor = processor;
+        _extensions = _options.Extensions
+            .Select(e => e.StartsWith('.') ? e : "." + e)
+            .Select(e => e.ToLowerInvariant())
+            .ToHashSet();
         _root = Path.IsPathRooted(_options.Directory)
             ? _options.Directory
             : Path.GetFullPath(Path.Combine(env.ContentRootPath, _options.Directory));
@@ -81,17 +91,69 @@ public sealed class GalleryService
         lock (_sync) _cache = new ConcurrentDictionary<string, byte[]>();
     }
 
+    /// <summary>校验上传文件名扩展名是否在白名单内。</summary>
+    public bool IsAllowedExtension(string fileName) =>
+        _extensions.Contains(Path.GetExtension(fileName).ToLowerInvariant());
+
+    /// <summary>
+    /// 为上传文件分配一个不重名、且位于图片目录内的安全路径。
+    /// 同名文件自动追加 _1、_2 后缀，避免覆盖已有图片。
+    /// </summary>
+    public string ResolveUploadPath(string fileName, out string savedName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var ext = Path.GetExtension(fileName);
+        if (string.IsNullOrWhiteSpace(stem)) stem = "image";
+
+        lock (_sync)
+        {
+            var existing = _items.Select(i => i.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var candidate = stem + ext;
+            var n = 1;
+            while (existing.Contains(candidate) || File.Exists(Path.Combine(_root, candidate)))
+                candidate = $"{stem}_{n++}{ext}";
+
+            savedName = candidate;
+            return Path.Combine(_root, candidate);
+        }
+    }
+
+    /// <summary>按 id 删除图片；仅允许删除图片目录内的已登记文件。</summary>
+    public bool TryDelete(string id, out string? name)
+    {
+        lock (_sync)
+        {
+            var item = _items.FirstOrDefault(i => i.Id == id);
+            if (item is null)
+            {
+                name = null;
+                return false;
+            }
+
+            var full = Path.GetFullPath(item.Path);
+            var rootPrefix = Path.GetFullPath(_root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                name = null;
+                return false;
+            }
+
+            File.Delete(full);
+            name = item.Name;
+            RescanLocked();
+            return true;
+        }
+    }
+
+    /// <summary>上传后立即重扫目录并重建缓存。</summary>
+    public void Refresh() => Rescan();
+
     private bool IsCover => string.Equals(_options.FitMode, "cover", StringComparison.OrdinalIgnoreCase);
 
     private string[] EnumerateFiles()
     {
-        var extensions = _options.Extensions
-            .Select(e => e.StartsWith('.') ? e : "." + e)
-            .Select(e => e.ToLowerInvariant())
-            .ToHashSet();
-
         return Directory.EnumerateFiles(_root, "*", SearchOption.TopDirectoryOnly)
-            .Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
+            .Where(f => _extensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
             .ToArray();
     }
 
@@ -108,13 +170,25 @@ public sealed class GalleryService
 
     private void Rescan()
     {
-        lock (_sync)
-        {
-            _items = EnumerateFiles()
-                .OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
-                .Select((f, i) => new ImageEntry($"img{i}", Path.GetFileName(f), f))
-                .ToList();
-            _cache = new ConcurrentDictionary<string, byte[]>();
-        }
+        lock (_sync) RescanLocked();
+    }
+
+    private void RescanLocked()
+    {
+        _items = EnumerateFiles()
+            .OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
+            .Select(f => new ImageEntry(StableId(Path.GetFileName(f)), Path.GetFileName(f), f))
+            .ToList();
+        _cache = new ConcurrentDictionary<string, byte[]>();
+    }
+
+    /// <summary>
+    /// 由文件名生成稳定、URL 安全的 id（img_ + 12 位十六进制）。
+    /// 上传/删除其他图片时不会改变已有图片的 id，避免客户端引用错位。
+    /// </summary>
+    private static string StableId(string fileName)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(fileName.ToLowerInvariant()));
+        return "img_" + Convert.ToHexString(hash)[..12].ToLowerInvariant();
     }
 }

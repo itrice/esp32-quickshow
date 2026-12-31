@@ -45,6 +45,7 @@ endpoints = [
     "/api/gallery/manifest",
     "/api/gallery/images/{id}/raw",
     "/api/gallery/images/{id}/preview",
+    "/api/gallery/images",
     "/api/gallery/cache/clear",
 ]
 for ep in endpoints:
@@ -132,8 +133,8 @@ manifest_payload = {
     "rootPath": str(ROOT / "web" / "images"),
     "count": 2,
     "items": [
-        {"id": "img0", "name": "a.jpg", "bytes": EXPECTED_BYTES},
-        {"id": "img1", "name": "b.png", "bytes": EXPECTED_BYTES},
+        {"id": "img_a1b2c3d4e5f6", "name": "a.jpg", "bytes": EXPECTED_BYTES},
+        {"id": "img_f6e5d4c3b2a1", "name": "b.png", "bytes": EXPECTED_BYTES},
     ],
 }
 
@@ -143,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/gallery/manifest":
             body = json.dumps(manifest_payload).encode("utf-8")
             ctype = "application/json"
-        elif re.fullmatch(r"/api/gallery/images/img\d+/raw", self.path):
+        elif re.fullmatch(r"/api/gallery/images/img_[0-9a-f]{12}/raw", self.path):
             body = bytes(EXPECTED_BYTES)
             ctype = "application/octet-stream"
         else:
@@ -168,7 +169,7 @@ try:
         m = json.load(r)
     check("固件可读 manifest.width/height", m["width"] == WIDTH and m["height"] == HEIGHT)
     ids = [item["id"] for item in m["items"]]
-    check("固件可提取图片 id 列表", ids == ["img0", "img1"], str(ids))
+    check("固件可提取图片 id 列表", ids == ["img_a1b2c3d4e5f6", "img_f6e5d4c3b2a1"], str(ids))
 
     # 模拟固件的翻页取模逻辑
     idx = 0
@@ -210,6 +211,32 @@ check("保存配置后重启生效", "ESP.restart()" in ino)
 check("AP 名称与密码可配置", "AP_SSID_PREFIX" in config and "AP_PASSWORD" in config)
 check("本地 Wi-Fi 凭据被 git 忽略", "firmware/XiaoEpdQuickShow/config.local.h" in gitignore)
 check("配网流程已写入固件文档", "扫码配网" in firmware_readme and "192.168.4.1" in firmware_readme)
+
+
+# ---------------------------------------------------------------- 7. 图片管理（上传 / 删除）
+print("\n=== 7. 图片管理契约 ===")
+ui = read(SERVER / "wwwroot" / "index.html")
+root_readme = read(ROOT / "README.md")
+
+check("后端实现 POST 上传端点", 'MapPost("/api/gallery/images"' in program)
+check("后端实现 DELETE 删除端点", 'MapDelete("/api/gallery/images/{id}"' in program)
+check("上传使用 multipart/form-data", "HasFormContentType" in program and "ReadFormAsync" in program)
+check("上传支持多个 files 字段", "fd.append('files'" in ui and "form.Files" in program)
+check("上传清洗文件名防路径穿越", "SanitizeFileName" in program and "Path.GetFileName" in program)
+check("上传校验扩展名白名单", "IsAllowedExtension" in program and "IsAllowedExtension" in gallery)
+check("上传校验图片可解码", "Image.Identify(ms)" in program)
+check("上传限制大小与数量", "MaxFileBytes" in program and "MaxFilesPerUpload" in program)
+check("同名上传自动去重", "ResolveUploadPath" in program and 'candidate = $"{stem}_{n++}{ext}"' in gallery)
+check("删除仅允许图片目录内文件", "TryDelete" in program and "StartsWith(rootPrefix" in gallery)
+check("上传/删除后刷新目录与缓存", "gallery.Refresh()" in program and "RescanLocked()" in gallery)
+check("图片 id 由文件名哈希稳定生成", "StableId(" in gallery and "SHA256.HashData" in gallery)
+check("UI 提供多文件选择", "multiple" in ui and "fileInput.files" in ui)
+check("UI 支持拖拽上传", "'dragover'" in ui and "dropzone.addEventListener('drop'" in ui)
+check("UI 上传调用 POST", "method: 'POST'" in ui and "'/api/gallery/images'" in ui)
+check("UI 删除调用 DELETE + 二次确认", "method: 'DELETE'" in ui and "confirm(" in ui)
+check("UI 对动态文件名做 HTML 转义", "function esc(s)" in ui and "esc(it.name)" in ui)
+check("API 文档记录上传/删除", "POST /api/gallery/images" in api_doc and "DELETE /api/gallery/images/{id}" in api_doc)
+check("README 说明上传/删除与刷新限制", "多文件上传" in root_readme or "拖拽/多选上传" in root_readme)
 
 
 # ---------------------------------------------------------------- 汇总
