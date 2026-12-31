@@ -3,7 +3,7 @@
  *
  * 配网：连不上 Wi-Fi 或长按 KEY3 3 秒 -> AP 热点 + 墨水屏二维码 -> 手机配网
  * 正常：读 NVS 配置 -> 连 Wi-Fi -> 拉取 manifest -> 显示第 1 张
- * KEY1(D0): 上一张   KEY2(D1): 下一张   KEY3(D2) 长按: 重置配网
+ * EE04 按键：KEY1(D1/GPIO2): 上一张   KEY2(D2/GPIO3): 下一张   KEY3(D4/GPIO5) 长按: 重置配网
  *
  * 后端返回 1-bit 原始位图（48000 字节），固件无需解码，直接送屏幕。
  */
@@ -54,6 +54,38 @@ static unsigned long keyDownAt[4] = { 0, 0, 0, 0 };
 static bool keyLongFired[4] = { false, false, false, false };
 static unsigned long lastWifiCheck = 0;
 
+// 引脚诊断：扫描 D0~D10 电平变化，不改 pinMode，避免干扰屏幕 SPI
+#if DEBUG_PIN_SCAN
+static const uint8_t dbgPins[11] = { D0, D1, D2, D3, D4, D5, D6, D7, D8, D9, D10 };
+static const char* dbgNames[11] = { "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10" };
+static int dbgLast[11] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static unsigned long dbgHits[11] = { 0 };
+static unsigned long dbgReportAt = 0;
+
+void debugPinScan()
+{
+    for (int i = 0; i < 11; i++) {
+        int s = digitalRead(dbgPins[i]);
+        if (s == LOW && dbgLast[i] != LOW) dbgHits[i]++;
+        if (s != dbgLast[i]) {
+            Serial.printf("[PIN] %s(GPIO%d) -> %s\n",
+                          dbgNames[i], (int)dbgPins[i], s == LOW ? "LOW" : "HIGH");
+            dbgLast[i] = s;
+        }
+    }
+    if (millis() - dbgReportAt > 1000) {
+        dbgReportAt = millis();
+        for (int i = 0; i < 11; i++) {
+            if (dbgHits[i] > 0) {
+                Serial.printf("[HIT] %s(GPIO%d) pressed %lu time(s)\n",
+                              dbgNames[i], (int)dbgPins[i], dbgHits[i]);
+                dbgHits[i] = 0;
+            }
+        }
+    }
+}
+#endif
+
 // ---------------------------------------------------------------- 声明
 void loadConfig();
 void saveConfig(const String& ssid, const String& pass, const String& api);
@@ -78,8 +110,14 @@ void setup()
     delay(200);
     Serial.println("\n[QuickShow] boot");
 
-    for (int i = 0; i < 4; i++) pinMode(keyPins[i], INPUT_PULLUP);
+    for (int i = 0; i < 4; i++) {
+        if (keyPins[i] >= 0) pinMode(keyPins[i], INPUT_PULLUP);
+    }
 
+#if defined(EPD_PIN_POWER) && EPD_PIN_POWER >= 0
+    pinMode(EPD_PIN_POWER, OUTPUT);
+    digitalWrite(EPD_PIN_POWER, HIGH);   // EE04/EE05 PWR_EN 屏幕电源使能（高有效）
+#endif
     display.init(115200);
     display.setRotation(0);
     display.firstPage();
@@ -108,6 +146,9 @@ void loop()
     if (restartAt && millis() >= restartAt) ESP.restart();
 
     handleKeys();
+#if DEBUG_PIN_SCAN
+    debugPinScan();
+#endif
 
     if (provisioning) {
         dnsServer.processNextRequest();
@@ -469,6 +510,7 @@ void handleKeys()
 {
     unsigned long now = millis();
     for (int i = 0; i < 4; i++) {
+        if (keyPins[i] < 0) continue;
         int state = digitalRead(keyPins[i]);
         if (state == LOW) {
             if (lastKeyState[i] == HIGH) {
@@ -496,11 +538,15 @@ void onKey(int key)
         if (!imageIds.empty()) {
             currentIndex = (currentIndex - 1 + (int)imageIds.size()) % imageIds.size();
             needRender = true;
+            Serial.printf("[QuickShow] KEY1 -> prev (%d/%u)\n",
+                          currentIndex + 1, (unsigned)imageIds.size());
         }
     } else if (key == 1) {  // KEY2 - 下一张
         if (!imageIds.empty()) {
             currentIndex = (currentIndex + 1) % imageIds.size();
             needRender = true;
+            Serial.printf("[QuickShow] KEY2 -> next (%d/%u)\n",
+                          currentIndex + 1, (unsigned)imageIds.size());
         }
     }
     // KEY3 长按用于重置配网，KEY4 预留

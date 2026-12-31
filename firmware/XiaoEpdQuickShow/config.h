@@ -3,6 +3,10 @@
 // QuickShow 固件配置
 // 私有凭据请放在同目录 config.local.h（已被 .gitignore 忽略），
 // 本文件只放可提交的默认值；#ifndef 保证本地文件可覆盖任意项。
+//
+// 默认硬件：Seeed XIAO ePaper Display Board EE04 (XIAO ESP32-S3 Plus)
+//           + 7.5" 800x480 黑白 ePaper (UC8179 / GDEY075T7)
+//           EE05 屏幕引脚相同，仅 KEY3 引脚改为 D9(GPIO8)
 // ============================================================
 
 #if __has_include("config.local.h")
@@ -43,40 +47,45 @@
 #define EPD_HEIGHT    480
 #endif
 
-// GxEPD2 驱动类，按你的 7.5" 屏驱动 IC 选择其一（见 firmware/README.md）：
-//   GxEPD2_750            (常见 SSD1675 / UC8179C)
-//   GxEPD2_750_T7         (SSD1680 / GDEY075T7)
-//   GxEPD2_750_GDEY075T7
+// GxEPD2 驱动类：800x480 用 GxEPD2_750_T7 (GDEW075T7 / UC8179)
 #ifndef EPD_DRIVER_CLASS
-#define EPD_DRIVER_CLASS GxEPD2_750
+#define EPD_DRIVER_CLASS GxEPD2_750_T7
 #endif
 
-// ---------- 引脚（Seeed XIAO ESP32S3）----------
-// 使用 Seeed 板卡包提供的 D0~D10 宏。若你的环境没有这些宏，
-// 直接改成 GPIO 号：D0=1 D1=2 D2=3 D3=4 D4=5 D5=6 D6=7 D7=8
+// ---------- EE04 / EE05 硬件引脚（官方原理图 / Seeed_GFX2）----------
+// 硬件 SPI：SCK = GPIO7 (D8), MOSI = GPIO9 (D10)
 #ifndef EPD_PIN_CS
-#define EPD_PIN_CS    D5
+#define EPD_PIN_CS    44      // GPIO44
 #endif
 #ifndef EPD_PIN_DC
-#define EPD_PIN_DC    D6
+#define EPD_PIN_DC    10      // GPIO10
 #endif
 #ifndef EPD_PIN_RST
-#define EPD_PIN_RST   D7
+#define EPD_PIN_RST   38      // GPIO38
 #endif
 #ifndef EPD_PIN_BUSY
-#define EPD_PIN_BUSY  D4
+#define EPD_PIN_BUSY  4       // GPIO4
+#endif
+#ifndef EPD_PIN_POWER
+#define EPD_PIN_POWER 43      // GPIO43，高电平使能屏幕电源
 #endif
 
-// 4 个按键，内部上拉，按键另一端接 GND
+// EE04 用户按键：低电平有效，外部 10k 上拉；RESET 按键接 EN 不参与程序
+// EE05 的 Key3 为 D9(GPIO8)，可通过 config.local.h 覆盖 PIN_KEY3
 #ifndef PIN_KEY1
-#define PIN_KEY1      D0    // 上一张
+#define PIN_KEY1      D1      // GPIO2，KEY0/Key1 -> 上一张
 #endif
 #ifndef PIN_KEY2
-#define PIN_KEY2      D1    // 下一张
+#define PIN_KEY2      D2      // GPIO3，KEY1/Key2 -> 下一张
 #endif
 #ifndef PIN_KEY3
-#define PIN_KEY3      D2    // 预留
+#define PIN_KEY3      D4      // GPIO5，KEY2/Key3 -> 长按重置配网
 #endif
 #ifndef PIN_KEY4
-#define PIN_KEY4      D3    // 预留
+#define PIN_KEY4      -1      // 板载只有 3 个用户按键；-1 表示未连接
+#endif
+
+// 诊断开关：设为 1 时每秒上报 D0~D10 电平与按键命中记录
+#ifndef DEBUG_PIN_SCAN
+#define DEBUG_PIN_SCAN 0
 #endif

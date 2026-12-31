@@ -2,7 +2,7 @@
 
 Seeed XIAO ESP32S3 + 7.5 寸黑白电子墨水屏的照片轮播系统。仓库分两块独立模块：
 
-- **`firmware/`** — ESP32 S3 Arduino 固件（扫码配网、NVS 持久化、HTTP 拉图、GxEPD2 显示、4 按键）
+- **`firmware/`** — ESP32 S3 Arduino 固件（扫码配网、NVS 持久化、HTTP 拉图、GxEPD2 显示、3 用户按键）
 - **`web/`** — mini web site（.NET 8 Minimal API + 单页管理 UI + 图片二值化处理）
 
 ```
@@ -96,4 +96,4 @@ python tests/check_contract.py
 
 - 仅支持 7.5" 800x480 黑白屏；三色屏需要另做红色通道处理。
 - 每页按键翻页都重新下载 + 全屏刷新，无本地缓存。
-- KEY3 长按 3 秒用于重置配网，KEY4 预留。
+- KEY3（EE04：D4/GPIO5；EE05：D9/GPIO8）长按 3 秒用于重置配网；板载第 4 个按键为硬件 RESET。

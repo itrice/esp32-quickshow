@@ -25,7 +25,7 @@ python -m platformio device monitor --port COM5 --baud 115200
 2. NVS 为空则回退编译期 `config.h` / `config.local.h`；
 3. Wi-Fi 连不上（或没有有效 SSID）→ 自动进入配网模式。
 
-**手动进入配网**：按住 **KEY3（D2）3 秒**，清除 NVS 并重启进入配网模式。
+**手动进入配网**：按住 **KEY3（EE04：D4 / GPIO5；EE05：D9 / GPIO8）3 秒**，清除 NVS 并重启进入配网模式。
 
 配网模式流程：
 
@@ -58,33 +58,35 @@ Wi-Fi 密码等私有信息**不要写进 `config.h`**（该文件会提交到 g
 |---|---|
 | `WIFI_SSID` / `WIFI_PASSWORD` | 2.4GHz Wi-Fi（ESP32 不支持 5GHz） |
 | `API_BASE_URL` | 后端电脑的局域网 IP，如 `http://192.168.1.23:5080`，不能用 localhost |
-| `EPD_DRIVER_CLASS` | 屏幕驱动类，见下表 |
-| `EPD_PIN_CS/DC/RST/BUSY` | 屏幕 SPI 引脚 |
-| `PIN_KEY1..4` | 4 个按键引脚 |
+| `EPD_DRIVER_CLASS` | 屏幕驱动类，800x480 默认 `GxEPD2_750_T7` |
+| `EPD_PIN_CS/DC/RST/BUSY/POWER` | 屏幕控制与电源使能引脚 |
+| `PIN_KEY1..4` | 按键引脚；`-1` 表示未连接 |
 
-**驱动类选择**（按你的 7.5" 屏驱动 IC）：
-- `GxEPD2_750` — 常见 SSD1675 / UC8179C（默认）
-- `GxEPD2_750_T7` — SSD1680 / GDEY075T7
-- `GxEPD2_750_GDEY075T7`
+**驱动类**：GxEPD2 1.6.x 中 `GxEPD2_750` 是 640x384（IL0371），7.5" 800x480（UC8179 / GDEW075T7 / GDEY075T7）应使用 `GxEPD2_750_T7`（默认）。若颜色反了，改后端 `appsettings.json` 的 `ImageLibrary:Invert=true`，无需重新烧录；若 `DEBUG_PIN_SCAN` 设为 1，可串口打印 D0~D10 电平与按键命中用于排查接线。
 
-若显示完全不正常，先试另外两个类。若颜色反了，改后端 `appsettings.json` 的 `ImageLibrary:Invert=true`，无需重新烧录。
+## 硬件引脚（Seeed XIAO ePaper Display Board EE04 / EE05）
 
-## 接线参考
+默认配置来自 Seeed 官方 EE04/EE05 原理图 / Seeed_GFX2，适配 7.5" 800x480 黑白屏。两块扩展板的屏幕引脚完全相同：
 
-| 屏幕 | XIAO |
-|---|---|
-| CS | D5 |
-| DC | D6 |
-| RST | D7 |
-| BUSY | D4 |
-| SCK | D8 (SCK) |
-| MOSI | D9 (MOSI) |
-| GND | GND |
-| 3.3V | 3.3V |
+| 信号 | ESP32-S3 GPIO | XIAO 引脚 |
+|---|---|---|
+| SCK | GPIO7 | D8 |
+| MOSI | GPIO9 | D10 |
+| CS | GPIO44 | D7 |
+| DC | GPIO10 | D16 |
+| RESET | GPIO38 | D11 |
+| BUSY | GPIO4 | D3 |
+| PWR_EN（高有效） | GPIO43 | D6 |
 
-> 如果你用的是 XIAO ePaper Display Board 一体扩展板，屏幕引线已固定，上述 SPI 引脚可能与板载定义不同——以扩展板丝印/原理图为准，只改 `config.h` 的 4 个宏即可，不用动主程序。
+按键（低电平有效，外部 10k 上拉；RESET 接 EN 不参与程序）：
 
-按键：一端接 GPIO（D0~D3），另一端接 GND，使用内部上拉，按下为低电平。
+| 程序按键 | 功能 | EE04（默认） | EE05（在 config.local.h 覆盖） |
+|---|---|---|---|
+| KEY1 | 上一张 | KEY0 = D1 / GPIO2 | Key1 = D1 / GPIO2 |
+| KEY2 | 下一张 | KEY1 = D2 / GPIO3 | Key2 = D2 / GPIO3 |
+| KEY3 | 长按 3 秒重置配网 | KEY2 = D4 / GPIO5 | Key3 = D9 / GPIO8 |
+
+> 若你的扩展板是其他版本，在 `config.local.h` 覆盖 `EPD_PIN_*` 与 `PIN_KEY*` 即可，不用改主程序。确认板型的方法：上电后未按键时 D4 若为 HIGH、D9 为 LOW 的是 EE04；D9 为 HIGH 的通常是 EE05。
 
 ## 运行流程
 
@@ -96,7 +98,7 @@ KEY1 → index-1 → 重新拉 raw → 刷新
 KEY2 → index+1 → 重新拉 raw → 刷新
 ```
 
-KEY3 长按 3 秒重置配网，KEY4 预留。
+KEY3 长按 3 秒重置配网；EE05 只有 3 个用户按键（第 4 个为板载 RESET）。
 
 ## 串口调试
 
@@ -124,4 +126,4 @@ KEY3 长按 3 秒重置配网，KEY4 预留。
 - 每次翻页都重新向后端请求 48000 字节并全屏刷新（墨水屏全刷约 1~3 秒），未做本地缓存。
 - 图片数量无硬编码上限，但 manifest 全部存进 ESP32 内存；几百张以上建议后端分页。
 - 配网页仅在设备 AP（192.168.4.1）下可访问，无认证；AP 密码可在 `config.local.h` 修改。
-- KEY4 未启用。
+- 若使用非 EE05 扩展板，需按实际原理图在 `config.local.h` 覆盖屏幕与按键引脚。
