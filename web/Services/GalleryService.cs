@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 using QuickShowServer.Models;
 using QuickShowServer.Options;
 
@@ -65,6 +67,35 @@ public sealed class GalleryService
             _processor.ToRaw1Bit(path, _options.Width, _options.Height, _options.Invert, IsCover));
         return true;
     }
+
+    /// <summary>把 1-bit raw 位图渲染成 800x480 纯黑白 PNG，供手机查看与 ESP32 完全一致的效果。</summary>
+    public bool TryGetEpaperPng(string id, out byte[]? png)
+    {
+        png = null;
+        if (!TryGetRaw(id, out var raw) || raw is null) return false;
+
+        var width = _options.Width;
+        var height = _options.Height;
+        var stride = (width + 7) / 8;
+        using var img = new Image<L8>(width, height);
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var bit = (raw[y * stride + (x >> 3)] >> (7 - (x & 7))) & 1;
+                img[x, y] = new L8(bit == 1 ? (byte)0 : (byte)255);
+            }
+        }
+
+        using var ms = new MemoryStream();
+        img.SaveAsPng(ms);
+        png = ms.ToArray();
+        return true;
+    }
+
+    /// <summary>按已保存文件名取得稳定 id，供上传响应返回。</summary>
+    public string? GetIdByName(string fileName) =>
+        _items.FirstOrDefault(i => string.Equals(i.Name, fileName, StringComparison.OrdinalIgnoreCase))?.Id;
 
     public bool TryGetPreview(string id, out string? path, out string? contentType)
     {
@@ -175,11 +206,17 @@ public sealed class GalleryService
 
     private void RescanLocked()
     {
-        _items = EnumerateFiles()
+        var items = EnumerateFiles()
             .OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
             .Select(f => new ImageEntry(StableId(Path.GetFileName(f)), Path.GetFileName(f), f))
             .ToList();
-        _cache = new ConcurrentDictionary<string, byte[]>();
+
+        // 保留未变化图片的转换缓存，只对新增/变更图片重新转换
+        var validIds = items.Select(i => i.Id).ToHashSet();
+        foreach (var key in _cache.Keys)
+            if (!validIds.Contains(key)) _cache.TryRemove(key, out _);
+
+        _items = items;
     }
 
     /// <summary>

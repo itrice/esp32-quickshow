@@ -2,107 +2,172 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>QuickShow - 图片服务</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2937">
+<title>QuickShow 图片管理</title>
 <style>
-  :root { color-scheme: light; --bg:#f5f6f8; --card:#fff; --line:#e3e6ea; --txt:#1f2329; --sub:#646a73; --accent:#2b6cb0; --ok:#2f855a; --danger:#c53030; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
-  header { background:var(--card); border-bottom:1px solid var(--line); padding:18px 28px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
-  h1 { margin:0; font-size:19px; font-weight:600; }
-  .badge { font-size:12px; padding:3px 10px; border-radius:20px; background:#e8f5ee; color:var(--ok); }
-  .badge.off { background:#fdeaea; color:var(--danger); }
-  main { max-width:1180px; margin:0 auto; padding:26px 28px 60px; }
-  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:18px; }
-  .panel h2 { margin:0 0 12px; font-size:14px; font-weight:600; color:var(--sub); text-transform:uppercase; letter-spacing:.5px; }
-  .kv { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px 24px; }
-  .kv div { display:flex; gap:8px; }
-  .kv span:first-child { color:var(--sub); min-width:72px; }
-  code { background:#f0f2f5; padding:1px 6px; border-radius:4px; font-size:12px; word-break:break-all; }
-  button { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:8px 16px; cursor:pointer; font-size:13px; }
-  button:hover { filter:brightness(1.08); }
-  button:disabled { opacity:.6; cursor:not-allowed; }
-  button.ghost { background:#fff; color:var(--accent); border:1px solid var(--accent); }
-  button.danger { background:#fff; color:var(--danger); border:1px solid #f0b8b8; padding:4px 10px; font-size:12px; }
-  button.danger:hover { background:#fff5f5; }
-  .bar { display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
-  .hint { color:var(--sub); font-size:12px; }
-  #dropzone { border:1.5px dashed #c5cdd6; border-radius:10px; padding:18px; text-align:center; color:var(--sub);
-              font-size:13px; background:#fbfcfd; margin-bottom:14px; transition:all .15s; }
-  #dropzone.drag { border-color:var(--accent); background:#eef5fc; color:var(--accent); }
-  #dropzone a { color:var(--accent); cursor:pointer; text-decoration:underline; }
-  .msg { font-size:12px; min-height:20px; margin-bottom:12px; }
-  .msg.ok { color:var(--ok); }
-  .msg.err { color:var(--danger); }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:16px; }
-  .item { border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#fff; }
-  .item img { width:100%; aspect-ratio:5/3; object-fit:contain; background:#fafafa; display:block; border-bottom:1px solid var(--line); }
-  .item .body { padding:10px 12px; }
-  .item .name { font-weight:600; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .item .meta { color:var(--sub); font-size:12px; margin-top:4px; }
-  .item .actions { display:flex; align-items:center; justify-content:space-between; margin-top:8px; }
-  .item a { color:var(--accent); text-decoration:none; font-size:12px; margin-right:10px; }
-  .empty { color:var(--sub); padding:36px; text-align:center; border:1px dashed var(--line); border-radius:8px; }
-  ul.endpoints { margin:0; padding-left:18px; }
-  ul.endpoints li { margin:4px 0; }
+  :root {
+    color-scheme: light;
+    --bg:#f2f4f7; --card:#fff; --line:#e2e6eb; --txt:#1f2329;
+    --sub:#646a73; --accent:#2563eb; --ok:#15803d; --danger:#dc2626;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body {
+    margin:0; background:var(--bg); color:var(--txt);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  header {
+    background:#111827; color:#fff; padding:calc(14px + env(safe-area-inset-top)) 16px 14px;
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  }
+  header h1 { margin:0; font-size:18px; font-weight:650; letter-spacing:.2px; }
+  .badge { font-size:12px; padding:3px 10px; border-radius:99px; background:#14532d; color:#bbf7d0; }
+  .badge.off { background:#7f1d1d; color:#fecaca; }
+  .spec { margin-left:auto; font-size:11px; color:#9ca3af; }
+  main { max-width:1180px; margin:0 auto; padding:14px 12px 48px; }
+
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; }
+  .card-title { margin:0 0 4px; font-size:16px; font-weight:650; }
+  .sub { margin:0 0 14px; color:var(--sub); font-size:12px; }
+  .actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  button, .btn {
+    appearance:none; font:inherit; border-radius:10px; min-height:46px; padding:10px 14px;
+    display:inline-flex; align-items:center; justify-content:center; gap:6px; text-decoration:none;
+    cursor:pointer; border:1px solid transparent; font-size:15px; font-weight:600;
+  }
+  button.primary { background:var(--accent); color:#fff; }
+  button.secondary { background:#eff6ff; color:var(--accent); border-color:#bfdbfe; }
+  button.ghost { background:#fff; color:var(--txt); border-color:var(--line); }
+  button.danger { background:#fff; color:var(--danger); border-color:#fecaca; min-height:40px; font-size:13px; padding:6px 12px; }
+  button.small { min-height:40px; font-size:13px; padding:6px 12px; }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  .hint { margin:12px 0 0; color:var(--sub); font-size:12px; line-height:1.5; }
+  .hint code, code { background:#f1f5f9; padding:1px 5px; border-radius:4px; font-size:12px; word-break:break-all; }
+  #dropzone { display:none; }
+  .msg { margin:10px 0 0; font-size:13px; min-height:20px; }
+  .msg.ok { color:var(--ok); } .msg.err { color:var(--danger); }
+
+  .toolbar { display:flex; align-items:center; gap:8px; margin:0 0 12px; flex-wrap:wrap; }
+  .toolbar .count { font-size:13px; color:var(--sub); margin-right:auto; }
+  .toolbar .count b { color:var(--txt); font-size:15px; }
+
+  .grid { display:grid; grid-template-columns:1fr; gap:12px; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .shot { position:relative; display:block; width:100%; border:0; padding:0; background:#fff; cursor:zoom-in; }
+  .shot img { width:100%; aspect-ratio:5/3; object-fit:contain; display:block; background:#fff; border-bottom:1px solid var(--line); }
+  .item .body { padding:10px 12px 12px; }
+  .item .name { font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .item .meta { color:var(--sub); font-size:12px; margin-top:2px; }
+  .item .actions { display:flex; gap:8px; margin-top:10px; }
+  .item .actions a { flex:1; }
+  .empty { color:var(--sub); padding:36px 16px; text-align:center; background:#fff;
+           border:1px dashed var(--line); border-radius:12px; font-size:14px; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; }
+  details summary { cursor:pointer; font-weight:600; font-size:14px; }
+  details .content { padding-top:12px; font-size:12px; color:var(--sub); }
+  details .content div { display:flex; gap:8px; margin:6px 0; }
+  details .content span { min-width:72px; flex-shrink:0; }
+  ul.endpoints { margin:8px 0 0; padding-left:18px; }
+  ul.endpoints li { margin:5px 0; }
+
+  .viewer { position:fixed; inset:0; background:rgba(0,0,0,.88); display:none; flex-direction:column;
+            z-index:99; padding:calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); }
+  .viewer.open { display:flex; }
+  .viewer .top { display:flex; align-items:center; gap:8px; color:#fff; margin-bottom:10px; }
+  .viewer .top .name { font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  .viewer .top button { min-height:38px; padding:6px 12px; font-size:13px; background:#1f2937; color:#fff; }
+  .viewer .stage { flex:1; display:flex; align-items:center; justify-content:center; min-height:0; }
+  .viewer .stage img { max-width:100%; max-height:100%; object-fit:contain; background:#fff; }
+
+  @media (min-width:560px) {
+    main { padding:20px 20px 60px; }
+    .grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    #dropzone { display:block; margin-top:12px; border:1.5px dashed #cbd5e1; border-radius:10px;
+                padding:12px; text-align:center; color:var(--sub); font-size:13px; background:#fafcff; }
+    #dropzone.drag { border-color:var(--accent); background:#eff6ff; color:var(--accent); }
+    #dropzone a { color:var(--accent); cursor:pointer; }
+    .actions { grid-template-columns:1fr 1fr 2fr; }
+  }
+  @media (min-width:1000px) {
+    .grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .actions { grid-template-columns:1fr 1fr 3fr; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>QuickShow 图片服务</h1>
+  <h1>QuickShow 图片管理</h1>
   <span class="badge" id="status">检测中...</span>
-  <span style="margin-left:auto;color:var(--sub);font-size:12px">7.5" ePaper / 800x480 / 1-bit</span>
+  <span class="spec">7.5" ePaper / 800×480 / 1-bit</span>
 </header>
 <main>
-  <div class="panel">
-    <h2>ESP32 连接信息</h2>
-    <div class="kv">
-      <div><span>API 根地址</span><code id="baseUrl">-</code></div>
-      <div><span>图片目录</span><code id="rootPath">-</code></div>
-      <div><span>位图规格</span><code id="spec">-</code></div>
-      <div><span>图片数量</span><code id="count">-</code></div>
+  <section class="card">
+    <h2 class="card-title">上传图片</h2>
+    <p class="sub">上传后自动转换成电子墨水屏格式：800×480、1-bit 黑白、48000 B（Floyd–Steinberg 抖动）</p>
+    <div class="actions">
+      <button class="primary" id="cameraBtn">拍照上传</button>
+      <button class="secondary" id="albumBtn">相册 / 文件</button>
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+      <input type="file" id="albumInput" accept="image/*,.bmp,.webp" multiple hidden>
     </div>
-  </div>
+    <div id="dropzone">电脑端也可把图片拖到这里，或 <a id="pickLink">点击选择文件</a>（可多选）</div>
+    <div class="msg" id="uploadMsg"></div>
+    <p class="hint">支持 jpg / png / bmp / gif / webp，单张 ≤ 20MB；同名自动加序号。手机连同一局域网即可访问本页。</p>
+  </section>
 
-  <div class="bar">
-    <button id="uploadBtn">选择图片上传</button>
-    <button id="refresh" class="ghost">刷新列表</button>
-    <button id="clear" class="ghost">清除图片缓存</button>
-    <input type="file" id="fileInput" accept="image/*,.bmp,.webp" multiple hidden>
-    <span class="hint">支持 jpg / png / bmp / gif / webp，单张 ≤ 20MB，一次最多 20 张；同名自动加序号</span>
+  <div class="toolbar">
+    <span class="count">共 <b id="count">0</b> 张</span>
+    <button class="ghost small" id="refresh">刷新</button>
+    <button class="ghost small" id="clear">清缓存</button>
   </div>
-
-  <div id="dropzone">把图片拖到这里，或 <a id="pickLink">点击选择文件</a>（可多选）</div>
-  <div class="msg" id="uploadMsg"></div>
 
   <div class="grid" id="grid"></div>
-  <div class="empty" id="empty" hidden>图片目录为空。点击上方「选择图片上传」或把图片拖入虚线框。</div>
+  <div class="empty" id="empty" hidden>还没有图片，点上方「拍照上传」或「相册 / 文件」添加。</div>
 
-  <div class="panel" style="margin-top:24px">
-    <h2>API 端点</h2>
-    <ul class="endpoints">
-      <li><code>GET /api/gallery/manifest</code> — 图片组元数据（ESP32 启动调用）</li>
-      <li><code>GET /api/gallery/images/{id}/raw</code> — 1-bit 原始字节流（ESP32 显示用）</li>
-      <li><code>GET /api/gallery/images/{id}/preview</code> — 原图预览（本页使用）</li>
-      <li><code>POST /api/gallery/images</code> — 上传图片（multipart/form-data，字段名 <code>files</code>）</li>
-      <li><code>DELETE /api/gallery/images/{id}</code> — 删除指定图片</li>
-      <li><code>POST /api/gallery/cache/clear</code> — 清除转换缓存</li>
-      <li><code>GET /api/health</code> — 健康检查</li>
-    </ul>
-  </div>
+  <details style="margin-top:16px">
+    <summary>连接信息与 API</summary>
+    <div class="content">
+      <div><span>API 地址</span><code id="baseUrl">-</code></div>
+      <div><span>图片目录</span><code id="rootPath">-</code></div>
+      <div><span>位图规格</span><code id="spec">-</code></div>
+      <ul class="endpoints">
+        <li><code>GET /api/gallery/manifest</code> — 图片组元数据（ESP32 启动调用）</li>
+        <li><code>GET /api/gallery/images/{id}/raw</code> — 1-bit 原始字节流（ESP32 显示用）</li>
+        <li><code>GET /api/gallery/images/{id}/epaper</code> — 1-bit 黑白 PNG 预览（本页展示）</li>
+        <li><code>GET /api/gallery/images/{id}/preview</code> — 原图</li>
+        <li><code>POST /api/gallery/images</code> — 上传并自动转换（字段 <code>files</code>）</li>
+        <li><code>DELETE /api/gallery/images/{id}</code> — 删除图片</li>
+      </ul>
+    </div>
+  </details>
 </main>
 
+<div class="viewer" id="viewer">
+  <div class="top">
+    <span class="name" id="viewerName"></span>
+    <button id="toggleMode">查看原图</button>
+    <button id="closeViewer">关闭</button>
+  </div>
+  <div class="stage"><img id="viewerImg" alt=""></div>
+</div>
+
 <script>
-const base = location.origin;
 const grid = document.getElementById('grid');
 const empty = document.getElementById('empty');
 const status = document.getElementById('status');
-const fileInput = document.getElementById('fileInput');
-const uploadBtn = document.getElementById('uploadBtn');
-const dropzone = document.getElementById('dropzone');
 const msg = document.getElementById('uploadMsg');
+const viewer = document.getElementById('viewer');
+const viewerImg = document.getElementById('viewerImg');
+const viewerName = document.getElementById('viewerName');
+const toggleMode = document.getElementById('toggleMode');
+const cameraInput = document.getElementById('cameraInput');
+const albumInput = document.getElementById('albumInput');
+const dropzone = document.getElementById('dropzone');
+let stamp = Date.now();
+let viewState = { id: '', name: '', epaper: true };
 
-document.getElementById('baseUrl').textContent = base;
+document.getElementById('baseUrl').textContent = location.origin;
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -111,6 +176,19 @@ function showMsg(text, ok) {
   msg.textContent = text;
   msg.className = 'msg ' + (ok ? 'ok' : 'err');
 }
+function imgUrl(id, kind) {
+  return `/api/gallery/images/${encodeURIComponent(id)}/${kind}?v=${stamp}`;
+}
+function openViewer(id, name, epaper) {
+  viewState = { id, name, epaper };
+  viewerName.textContent = name;
+  toggleMode.textContent = epaper ? '查看原图' : '查看墨水屏效果';
+  viewerImg.src = imgUrl(id, epaper ? 'epaper' : 'preview');
+  viewer.classList.add('open');
+}
+toggleMode.onclick = () => openViewer(viewState.id, viewState.name, !viewState.epaper);
+document.getElementById('closeViewer').onclick = () => viewer.classList.remove('open');
+viewer.onclick = e => { if (e.target === viewer) viewer.classList.remove('open'); };
 
 async function load() {
   try {
@@ -122,6 +200,7 @@ async function load() {
     document.getElementById('count').textContent = m.count;
     document.getElementById('rootPath').textContent = m.rootPath || '-';
     document.getElementById('spec').textContent = `${m.width}x${m.height} / ${m.format} / ${Math.ceil(m.width/8)*m.height} B`;
+    stamp = Date.now();
     grid.innerHTML = '';
     empty.hidden = m.count > 0;
     for (let idx = 0; idx < m.items.length; idx++) {
@@ -129,22 +208,25 @@ async function load() {
       const card = document.createElement('div');
       card.className = 'item';
       card.innerHTML = `
-        <img src="/api/gallery/images/${encodeURIComponent(it.id)}/preview" alt="${esc(it.name)}">
+        <button class="shot" data-view="${esc(it.id)}" data-name="${esc(it.name)}" aria-label="预览 ${esc(it.name)}">
+          <img src="${imgUrl(it.id, 'epaper')}" alt="${esc(it.name)}" loading="lazy">
+        </button>
         <div class="body">
           <div class="name" title="${esc(it.name)}">${idx + 1}. ${esc(it.name)}</div>
-          <div class="meta">${esc(it.id)} &middot; ${it.bytes} B</div>
+          <div class="meta">ePaper &middot; ${it.bytes} B &middot; 800×480 1-bit</div>
           <div class="actions">
-            <span>
-              <a href="/api/gallery/images/${encodeURIComponent(it.id)}/raw" target="_blank">raw</a>
-              <a href="/api/gallery/images/${encodeURIComponent(it.id)}/preview" target="_blank">原图</a>
-            </span>
             <button class="danger" data-del="${esc(it.id)}" data-name="${esc(it.name)}">删除</button>
+            <a class="btn ghost small" href="${imgUrl(it.id, 'epaper')}" download="${esc(it.name.replace(/\.[^.]+$/, ''))}_epaper.png">PNG</a>
+            <a class="btn ghost small" href="/api/gallery/images/${encodeURIComponent(it.id)}/raw" target="_blank">raw 字节</a>
           </div>
         </div>`;
       grid.appendChild(card);
     }
-    grid.querySelectorAll('button[data-del]').forEach(btn => {
-      btn.onclick = () => removeImage(btn.dataset.del, btn.dataset.name);
+    grid.querySelectorAll('button[data-view]').forEach(b => {
+      b.onclick = () => openViewer(b.dataset.view, b.dataset.name, true);
+    });
+    grid.querySelectorAll('button[data-del]').forEach(b => {
+      b.onclick = () => removeImage(b.dataset.del, b.dataset.name);
     });
   } catch (e) {
     status.textContent = '服务异常: ' + e.message;
@@ -153,7 +235,7 @@ async function load() {
 }
 
 async function removeImage(id, name) {
-  if (!confirm(`确定删除「${name}」？删除后 ESP32 下次拉取 manifest 会更新图片组。`)) return;
+  if (!confirm(`确定删除「${name}」？`)) return;
   try {
     const r = await fetch('/api/gallery/images/' + encodeURIComponent(id), { method: 'DELETE' });
     const d = await r.json().catch(() => ({}));
@@ -165,13 +247,12 @@ async function removeImage(id, name) {
   }
 }
 
-async function upload(files) {
+async function upload(files, input) {
   if (!files || !files.length) return;
   const fd = new FormData();
   for (const f of files) fd.append('files', f, f.name);
-  uploadBtn.disabled = true;
-  uploadBtn.textContent = '上传中...';
-  showMsg(`正在上传 ${files.length} 个文件...`, true);
+  cameraInput.disabled = albumInput.disabled = true;
+  showMsg(`正在上传并转换 ${files.length} 张...`, true);
   try {
     const r = await fetch('/api/gallery/images', { method: 'POST', body: fd });
     const d = await r.json().catch(() => ({}));
@@ -179,22 +260,24 @@ async function upload(files) {
       showMsg('上传失败: ' + (d.message || d.error || 'HTTP ' + r.status), false);
     } else {
       const skipped = (d.errors || []).map(e => `${e.file}(${e.reason})`).join('、');
-      showMsg(`已上传 ${d.uploaded} 张` + (skipped ? `，跳过 ${d.errors.length} 个：${skipped}` : ''),
+      showMsg(`已上传 ${d.uploaded} 张，已自动转换为 800×480 1-bit（48000 B）` +
+              (skipped ? `；跳过 ${d.errors.length} 个：${skipped}` : ''),
               !d.errors || d.errors.length === 0);
     }
     await load();
   } catch (e) {
     showMsg('上传异常: ' + e.message, false);
   } finally {
-    uploadBtn.disabled = false;
-    uploadBtn.textContent = '选择图片上传';
-    fileInput.value = '';
+    cameraInput.disabled = albumInput.disabled = false;
+    input.value = '';
   }
 }
 
-uploadBtn.onclick = () => fileInput.click();
-document.getElementById('pickLink').onclick = () => fileInput.click();
-fileInput.onchange = () => upload(fileInput.files);
+document.getElementById('cameraBtn').onclick = () => cameraInput.click();
+document.getElementById('albumBtn').onclick = () => albumInput.click();
+document.getElementById('pickLink').onclick = () => albumInput.click();
+cameraInput.onchange = () => upload(cameraInput.files, cameraInput);
+albumInput.onchange = () => upload(albumInput.files, albumInput);
 
 ['dragenter', 'dragover'].forEach(evt => dropzone.addEventListener(evt, e => {
   e.preventDefault(); dropzone.classList.add('drag');
@@ -202,7 +285,7 @@ fileInput.onchange = () => upload(fileInput.files);
 ['dragleave', 'drop'].forEach(evt => dropzone.addEventListener(evt, e => {
   e.preventDefault(); dropzone.classList.remove('drag');
 }));
-dropzone.addEventListener('drop', e => upload(e.dataTransfer.files));
+dropzone.addEventListener('drop', e => upload(e.dataTransfer.files, albumInput));
 
 document.getElementById('refresh').onclick = load;
 document.getElementById('clear').onclick = async () => {

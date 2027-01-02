@@ -46,14 +46,22 @@ GET /api/gallery/images/{id}/preview
 
 返回原始图片文件，Content-Type 按扩展名推断。ESP32 不需要调用。
 
-## 4. 健康检查
+## 4. 墨水屏效果预览（手机管理 UI 用）
+
+```
+GET /api/gallery/images/{id}/epaper
+```
+
+返回 800x480 纯黑白 PNG，由 1-bit raw 位图直接渲染，与 ESP32 实际收到的画面逐像素一致（无抖动麻点、无灰阶）。上传成功后即可查看，用于手机确认转换效果。
+
+## 5. 健康检查
 
 ```
 GET /api/health
 → {"status":"ok","utc":"..."}
 ```
 
-## 5. 上传图片（管理 UI 用）
+## 6. 上传图片（管理 UI 用）
 
 ```
 POST /api/gallery/images
@@ -61,13 +69,22 @@ Content-Type: multipart/form-data
 ```
 表单字段名为 `files`，可一次传多个文件。限制：单张 ≤ 20MB、一次 ≤ 20 个、扩展名须在 `ImageLibrary:Extensions` 白名单内，且必须通过 ImageSharp 可解码校验。文件名做路径穿越清洗，同名文件自动追加 `_1`、`_2` 后缀，不覆盖已有图片。
 
+**上传后自动转换**：保存成功后立即重扫目录，对每张新图执行 800x480 1-bit 转换并写入内存缓存，响应中返回稳定 `id` 与转换结果，手机端无需等待即可加载 `/epaper` 预览和 `/raw` 字节流。
+
 成功（含部分成功）：
 ```json
-{ "uploaded": 2, "names": ["photo.png", "photo_1.png"], "errors": [] }
+{
+  "uploaded": 2, "converted": 2,
+  "items": [
+    { "id": "img_a1b2c3d4e5f6", "name": "photo.png", "bytes": 48000, "format": "bw1" }
+  ],
+  "names": ["photo.png", "photo_1.png"],
+  "errors": []
+}
 ```
-全部失败返回 `400`，`errors` 中列出每项失败原因：`unsupported_type` / `too_large` / `invalid_image_or_io`。其他错误：`no_files`、`too_many_files`、`invalid_content_type`。上传成功后自动重扫目录并清空转换缓存。
+全部失败返回 `400`，`errors` 中列出每项失败原因：`unsupported_type` / `too_large` / `invalid_image_or_io`。其他错误：`no_files`、`too_many_files`、`invalid_content_type`。
 
-## 6. 删除图片（管理 UI 用）
+## 7. 删除图片（管理 UI 用）
 
 ```
 DELETE /api/gallery/images/{id}
@@ -75,7 +92,7 @@ DELETE /api/gallery/images/{id}
 ```
 仅允许删除图片目录内已登记的文件；id 不存在返回 `404 {"error":"image_not_found","id":"..."}`。删除后自动重扫目录并清空缓存。
 
-## 7. 清除转换缓存
+## 8. 清除转换缓存
 
 ```
 POST /api/gallery/cache/clear
@@ -90,7 +107,7 @@ POST /api/gallery/cache/clear
 4. `Invert=true` 可反转黑白极性（若屏幕显示反色时开启）。
 5. 处理结果按 id 缓存；目录内文件变化时自动失效重建。
 
-## 8. 设备配网接口（仅 AP 模式）
+## 9. 设备配网接口（仅 AP 模式）
 
 连不上 Wi-Fi 或长按 KEY3 3 秒后，ESP32 开启 `QUICKSHOW-XXXX` 热点（AP IP `192.168.4.1`），提供以下接口：
 

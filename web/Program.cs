@@ -39,6 +39,14 @@ app.MapGet("/api/gallery/images/{id}/preview", (string id, GalleryService galler
     return Results.File(path, contentType);
 });
 
+// 1-bit 转换后的黑白 PNG 预览（与 ESP32 实际收到的位图逐像素一致）
+app.MapGet("/api/gallery/images/{id}/epaper", (string id, GalleryService gallery) =>
+{
+    if (!gallery.TryGetEpaperPng(id, out var png) || png is null)
+        return Results.NotFound(new { error = "image_not_found", id });
+    return Results.File(png, "image/png");
+});
+
 // 上传图片：multipart/form-data，字段名 files，支持一次多个
 app.MapPost("/api/gallery/images", async (HttpRequest request, GalleryService gallery, ILogger<Program> logger) =>
 {
@@ -99,9 +107,23 @@ app.MapPost("/api/gallery/images", async (HttpRequest request, GalleryService ga
         }
     }
 
-    if (names.Count > 0) gallery.Refresh();
+    var converted = new List<object>();
+    if (names.Count > 0)
+    {
+        gallery.Refresh();
+        // 上传后立刻执行 1-bit 转换并写入缓存，手机端无需等待首屏拉取
+        foreach (var name in names)
+        {
+            var id = gallery.GetIdByName(name);
+            if (id is not null && gallery.TryGetRaw(id, out var raw) && raw is not null)
+                converted.Add(new { id, name, bytes = raw.Length, format = "bw1" });
+        }
+        logger.LogInformation("自动转换完成: {Count} 张", converted.Count);
+    }
+
     var status = names.Count > 0 ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest;
-    return Results.Json(new { uploaded = names.Count, names, errors }, statusCode: status);
+    return Results.Json(new { uploaded = names.Count, converted = converted.Count, items = converted, names, errors },
+                        statusCode: status);
 });
 
 // 按 id 删除图片

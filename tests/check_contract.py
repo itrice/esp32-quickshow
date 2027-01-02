@@ -45,6 +45,7 @@ endpoints = [
     "/api/gallery/manifest",
     "/api/gallery/images/{id}/raw",
     "/api/gallery/images/{id}/preview",
+    "/api/gallery/images/{id}/epaper",
     "/api/gallery/images",
     "/api/gallery/cache/clear",
 ]
@@ -230,13 +231,35 @@ check("同名上传自动去重", "ResolveUploadPath" in program and 'candidate 
 check("删除仅允许图片目录内文件", "TryDelete" in program and "StartsWith(rootPrefix" in gallery)
 check("上传/删除后刷新目录与缓存", "gallery.Refresh()" in program and "RescanLocked()" in gallery)
 check("图片 id 由文件名哈希稳定生成", "StableId(" in gallery and "SHA256.HashData" in gallery)
-check("UI 提供多文件选择", "multiple" in ui and "fileInput.files" in ui)
+check("UI 提供多文件选择", "multiple" in ui and "albumInput.files" in ui)
 check("UI 支持拖拽上传", "'dragover'" in ui and "dropzone.addEventListener('drop'" in ui)
 check("UI 上传调用 POST", "method: 'POST'" in ui and "'/api/gallery/images'" in ui)
 check("UI 删除调用 DELETE + 二次确认", "method: 'DELETE'" in ui and "confirm(" in ui)
 check("UI 对动态文件名做 HTML 转义", "function esc(s)" in ui and "esc(it.name)" in ui)
 check("API 文档记录上传/删除", "POST /api/gallery/images" in api_doc and "DELETE /api/gallery/images/{id}" in api_doc)
-check("README 说明上传/删除与刷新限制", "多文件上传" in root_readme or "拖拽/多选上传" in root_readme)
+check("README 说明上传/删除与刷新限制", "拍照上传" in root_readme and "重启 ESP32" in root_readme)
+
+
+# ---------------------------------------------------------------- 8. 移动端 UI 与上传即转换
+print("\n=== 8. 移动端与自动转换契约 ===")
+
+check("后端实现 epaper PNG 预览端点", 'MapGet("/api/gallery/images/{id}/epaper"' in program)
+check("epaper 由 1-bit raw 渲染", "TryGetRaw(id, out var raw)" in gallery and "SaveAsPng" in gallery)
+check("epaper 预览为纯黑白 L8", "Image<L8>" in gallery and "bit == 1 ? (byte)0 : (byte)255" in gallery)
+check("上传后立即预转换并缓存", "gallery.Refresh()" in program and "gallery.TryGetRaw(id, out var raw)" in program)
+check("上传响应含 converted 与 items", "converted = converted.Count" in program and "items = converted" in program)
+check("按文件名获取稳定 id", "GetIdByName" in program and "GetIdByName" in gallery)
+check("重扫保留未变化图片的缓存", "_cache.TryRemove" in gallery)
+check("UI 移动端 viewport 配置", "viewport-fit=cover" in ui and "width=device-width" in ui)
+check("UI 提供拍照上传入口", 'capture="environment"' in ui and "cameraBtn" in ui)
+check("UI 提供相册/多文件入口", "albumInput" in ui and "multiple" in ui)
+check("UI 卡片默认展示 epaper 预览", "imgUrl(it.id, 'epaper')" in ui)
+check("UI 支持墨水屏/原图切换", "toggleMode" in ui and "'epaper' : 'preview'" in ui)
+check("UI 上传结果提示自动转换", "已自动转换为 800×480 1-bit" in ui)
+check("UI 触控目标 >= 40px", "min-height:46px" in ui and "min-height:40px" in ui)
+check("UI 连接信息默认折叠", "<details" in ui and "</details>" in ui)
+check("文档记录 epaper 与自动转换", "GET /api/gallery/images/{id}/epaper" in api_doc and "上传后自动转换" in api_doc)
+check("README 说明手机访问方式", "移动优先" in root_readme and "局域网 IP" in root_readme)
 
 
 # ---------------------------------------------------------------- 汇总

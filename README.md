@@ -31,12 +31,13 @@ web/
   appsettings.json            图片目录、800x480、二值化参数、监听地址
   Program.cs                  API 端点
   Models/ Options/ Services/  DTO、配置、GalleryService / ImageProcessingService
-  wwwroot/index.html          管理页：上传 / 删除 / 预览 / API 速查
-  images/                     放图片的目录（含 3 张示例 BMP）
+  wwwroot/index.html          移动优先管理页：拍照/相册上传、自动转换预览、删除
+  images/                     图片目录（含 Todo 看板示例图）
 
 docs/API.md                   API 契约
 tests/check_contract.py       前后端契约自检（纯 Python）
 tests/make_sample.py          生成测试图（纯 Python）
+tests/make_todo_sample.py     生成 ePaper 优化的 Todo 看板图（Pillow）
 ```
 
 ## 快速开始
@@ -51,17 +52,18 @@ dotnet restore
 dotnet run
 ```
 
-打开 `http://localhost:5080` 看管理 UI。可以直接在页面**拖拽/多选上传图片**、**删除图片**、预览原图与 1-bit raw；也可以把图片放进 `web/images/` 后点「刷新列表」。
+打开 `http://localhost:5080` 看管理 UI（**移动优先，手机浏览器直接可用**）。手机可点「拍照上传」或「相册 / 文件」选图，服务**立即自动转换成 800×480 1-bit / 48000 B 的墨水屏格式**并缓存，页面直接显示与 ESP32 一致的黑白预览；点预览图可切换查看原图，也可删除、下载 PNG 或 raw。
 
-> 服务监听 `0.0.0.0:5080`（见 `appsettings.json` 的 `Urls`），确保电脑和 ESP32 在同一局域网并放行 5080 入站端口。
+> 手机访问请用电脑的局域网 IP：`http://<电脑IP>:5080`（如 `http://192.168.1.5:5080`），与电脑连同一局域网并放行 5080 入站端口。
 
 ### 2. 生成测试图（可选）
 
 ```bash
-python tests/make_sample.py
+python tests/make_sample.py            # 3 张 800x480 BMP，无需 Pillow
+python tests/make_todo_sample.py       # 4 张 Todo 看板 PNG，需 Pillow
 ```
 
-在 `web/images/` 生成 3 张 800x480 的 BMP 测试图，无需 Pillow。仓库已附带这 3 张示例图，可跳过此步。
+仓库已附带示例图，可跳过此步。
 
 ### 3. 编译烧录固件
 
@@ -85,10 +87,10 @@ python tests/check_contract.py
 
 ## 关键设计
 
-- **web 端做重活**：图片缩放 + 灰度 + Floyd-Steinberg 抖动 + 1-bit 打包，ESP32 拿到的是 48000 字节可直接送屏幕的数据（`bit=1` 为黑，MSB 在左）。
-- **图片组元数据与数据分离**：`manifest` 给 id 列表，`raw` 按 id 取图；上传/删除后自动重扫目录并清缓存。
+- **web 端做重活**：上传即执行图片缩放 + 灰度 + Floyd-Steinberg 抖动 + 1-bit 打包，ESP32 拿到的是 48000 字节可直接送屏幕的数据（`bit=1` 为黑，MSB 在左）；`/epaper` 端点由同一份 raw 渲染成纯黑白 PNG，手机所见即屏幕所得。
+- **图片组元数据与数据分离**：`manifest` 给稳定 id 列表，`raw` 按 id 取图；上传/删除后自动重扫目录并同步更新缓存。
   > 固件只在启动时拉取一次 manifest，上传/删除后需重启 ESP32（或重新上电）才会看到新的图片组。
-- **缓存**：处理结果按 id 缓存在内存，目录文件变化自动失效；也可在 UI 点「清除图片缓存」。
+- **缓存**：转换结果按稳定 id 缓存在内存，上传/删除只失效变化项；也可在 UI 点「清缓存」。
 - **可配置极性**：屏幕显示反色时改 `web/appsettings.json` 的 `Invert`，不用动固件。
 
 完整接口说明见 [docs/API.md](docs/API.md)。
