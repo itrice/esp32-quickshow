@@ -28,7 +28,8 @@
 #endif
 
 // ---------- 扫码配网（AP 模式）----------
-// 连不上 Wi-Fi 或长按 KEY3 3 秒时开启；AP 名称 = 前缀 + MAC 后 4 位
+// 首次无配置、无缓存且连不上 Wi-Fi，或长按 KEY3 3 秒清 NVS 时开启；
+// AP 名称 = 前缀 + MAC 后 4 位
 #ifndef AP_SSID_PREFIX
 #define AP_SSID_PREFIX   "QuickShow"
 #endif
@@ -36,7 +37,7 @@
 #define AP_PASSWORD      "quickshow123"   // 8~63 位，二维码内含此密码
 #endif
 #ifndef PROVISION_KEY_HOLD_MS
-#define PROVISION_KEY_HOLD_MS 3000        // 长按 KEY3 重置并进入配网
+#define PROVISION_KEY_HOLD_MS 3000        // 长按 KEY3 清 NVS 并强制进入配网
 #endif
 
 // ---------- 屏幕 ----------
@@ -79,16 +80,17 @@ public:
 #define EPD_PIN_POWER 43      // GPIO43，高电平使能屏幕电源
 #endif
 
-// EE04 用户按键：低电平有效，外部 10k 上拉；RESET 按键接 EN 不参与程序
+// EE04 用户按键：低电平有效，外部 10k 上拉；板载 RESET 按键接 EN，
+// 按下即硬件复位（软件无法检测长按），所以清 NVS 配网用 KEY3 长按实现。
 // EE05 的 Key3 为 D9(GPIO8)，可通过 config.local.h 覆盖 PIN_KEY3
 #ifndef PIN_KEY1
-#define PIN_KEY1      D1      // GPIO2，KEY0/Key1 -> 上一张
+#define PIN_KEY1      D1      // GPIO2，板载 KEY0 / 程序 KEY1 -> 上一张
 #endif
 #ifndef PIN_KEY2
-#define PIN_KEY2      D2      // GPIO3，KEY1/Key2 -> 下一张
+#define PIN_KEY2      D2      // GPIO3，板载 KEY1 / 程序 KEY2 -> 下一张
 #endif
 #ifndef PIN_KEY3
-#define PIN_KEY3      D4      // GPIO5，KEY2/Key3 -> 长按重置配网
+#define PIN_KEY3      D4      // GPIO5，板载 KEY2 / 程序 KEY3 -> 长按 3 秒清 NVS 重新配网
 #endif
 #ifndef PIN_KEY4
 #define PIN_KEY4      -1      // 板载只有 3 个用户按键；-1 表示未连接

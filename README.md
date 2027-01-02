@@ -2,7 +2,7 @@
 
 Seeed XIAO ESP32S3 + 7.5 寸黑白电子墨水屏的照片轮播系统。仓库分两块独立模块：
 
-- **`firmware/`** — ESP32 S3 Arduino 固件（扫码配网、NVS 持久化、HTTP 拉图、GxEPD2 显示、3 用户按键）
+- **`firmware/`** — ESP32 S3 Arduino 固件（扫码配网、NVS 持久化、HTTP 拉图并缓存到 Flash、离线回退、GxEPD2 显示、3 用户按键）
 - **`web/`** — mini web site（.NET 8 Minimal API + 单页管理 UI + 图片二值化处理）
 
 ```
@@ -75,7 +75,9 @@ python tests/make_todo_sample.py       # 4 张 Todo 看板 PNG，需 Pillow
    ```
 3. 串口 115200 确认出现 `manifest OK` 和 `render img_...`。
 
-**换 Wi-Fi 无需重烧**：按住 KEY3 3 秒进入配网模式（或连不上 Wi-Fi 时自动进入），手机扫墨水屏二维码加入 `QUICKSHOW-XXXX` 热点，打开 `http://192.168.4.1` 填入新的 2.4GHz Wi-Fi 与后端地址，保存后自动重启并写入 NVS。详见 [firmware/README.md](firmware/README.md#扫码配网ap--二维码--nvs)。
+**换 Wi-Fi 无需重烧**：按住 KEY3 3 秒清 NVS 进入配网模式（或首次无配置时自动进入），手机扫墨水屏二维码加入 `QUICKSHOW-XXXX` 热点，打开 `http://192.168.4.1` 填入新的 2.4GHz Wi-Fi 与后端地址，保存后自动重启并写入 NVS。详见 [firmware/README.md](firmware/README.md#扫码配网ap--二维码--nvs)。
+
+**图片更新**：每次上电或按 RESET 重启，固件会主动拉取后端 manifest 并把新增/变化的 48000 字节图片缓存到 Flash（LittleFS），删除已不存在的缓存；若后端不可达则自动回退显示已缓存图片。因此在手机上传/删除图片后，按一次 RESET 即可同步，翻页直接读本地缓存、断网也能看。
 
 ### 4. 自检
 
@@ -89,8 +91,8 @@ python tests/check_contract.py
 
 - **web 端做重活**：上传即执行图片缩放 + 灰度 + Floyd-Steinberg 抖动 + 1-bit 打包，ESP32 拿到的是 48000 字节可直接送屏幕的数据（`bit=1` 为黑，MSB 在左）；`/epaper` 端点由同一份 raw 渲染成纯黑白 PNG，手机所见即屏幕所得。
 - **图片组元数据与数据分离**：`manifest` 给稳定 id 列表，`raw` 按 id 取图；上传/删除后自动重扫目录并同步更新缓存。
-  > 固件只在启动时拉取一次 manifest，上传/删除后需重启 ESP32（或重新上电）才会看到新的图片组。
-- **缓存**：转换结果按稳定 id 缓存在内存，上传/删除只失效变化项；也可在 UI 点「清缓存」。
+  > 固件在每次上电 / RESET 重启时主动同步 manifest 并缓存图片到 Flash；同步失败时回退本地缓存。上传/删除后按一次 RESET 即可刷新。
+- **缓存**：web 端转换结果按稳定 id 缓存在内存，上传/删除只失效变化项；也可在 UI 点「清缓存」。ESP32 端另有 LittleFS 持久缓存（约 30 张）。
 - **可配置极性**：屏幕显示反色时改 `web/appsettings.json` 的 `Invert`，不用动固件。
 
 完整接口说明见 [docs/API.md](docs/API.md)。
@@ -98,5 +100,5 @@ python tests/check_contract.py
 ## 已知限制
 
 - 仅支持 7.5" 800x480 黑白屏；三色屏需要另做红色通道处理。
-- 每页按键翻页都重新下载 + 全屏刷新，无本地缓存。
-- KEY3（EE04：D4/GPIO5；EE05：D9/GPIO8）长按 3 秒用于重置配网；板载第 4 个按键为硬件 RESET。
+- 每次翻页为 UC8179 全屏刷新（约 4.8 秒），图片数据从 Flash 本地读取；Flash 缓存上限约 30 张，超出自动淘汰旧图。
+- KEY3（EE04：D4/GPIO5；EE05：D9/GPIO8）长按 3 秒清 NVS 重新配网；板载 RESET 接 EN，仅作硬件复位（按下即重启并触发同步，软件无法检测长按）。
