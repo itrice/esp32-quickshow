@@ -25,7 +25,9 @@ python -m platformio device monitor --port COM5 --baud 115200
 2. NVS 为空则回退编译期 `config.h` / `config.local.h`；
 3. Wi-Fi 连不上（或没有有效 SSID）→ 自动进入配网模式。
 
-**手动进入配网**：按住 **KEY3（EE04：D4 / GPIO5；EE05：D9 / GPIO8）3 秒**，清除 NVS 并重启进入配网模式。
+**手动进入配网**：按住 **KEY3（EE04：D4 / GPIO5；EE05：D9 / GPIO8）3 秒**，清除 NVS 并重启进入配网模式（已缓存的图片会保留，不会清 Flash）。
+
+> 板载 **RESET 按键直接接 XIAO 的 EN 脚**，按下瞬间芯片即复位，程序无法检测"长按 3 秒"；因此清 NVS 配网统一用 KEY3 长按。短按 RESET 重启则会触发一次后端同步，失败时自动回退 Flash 缓存。
 
 配网模式流程：
 
@@ -78,27 +80,36 @@ Wi-Fi 密码等私有信息**不要写进 `config.h`**（该文件会提交到 g
 | BUSY | GPIO4 | D3 |
 | PWR_EN（高有效） | GPIO43 | D6 |
 
-按键（低电平有效，外部 10k 上拉；RESET 接 EN 不参与程序）：
+按键（低电平有效，外部 10k 上拉；RESET 接 EN，仅作硬件复位）：
 
 | 程序按键 | 功能 | EE04（默认） | EE05（在 config.local.h 覆盖） |
 |---|---|---|---|
-| KEY1 | 上一张 | KEY0 = D1 / GPIO2 | Key1 = D1 / GPIO2 |
-| KEY2 | 下一张 | KEY1 = D2 / GPIO3 | Key2 = D2 / GPIO3 |
-| KEY3 | 长按 3 秒重置配网 | KEY2 = D4 / GPIO5 | Key3 = D9 / GPIO8 |
+| KEY1 | 短按：上一张 | KEY0 = D1 / GPIO2 | Key1 = D1 / GPIO2 |
+| KEY2 | 短按：下一张 | KEY1 = D2 / GPIO3 | Key2 = D2 / GPIO3 |
+| KEY3 | 长按 3 秒：清 NVS 强制配网 | KEY2 = D4 / GPIO5 | Key3 = D9 / GPIO8 |
+| RESET | 短按重启 → 主动同步后端，失败用缓存 | EN（硬件复位，不可编程） | 同左 |
 
 > 若你的扩展板是其他版本，在 `config.local.h` 覆盖 `EPD_PIN_*` 与 `PIN_KEY*` 即可，不用改主程序。确认板型的方法：上电后未按键时 D4 若为 HIGH、D9 为 LOW 的是 EE04；D9 为 HIGH 的通常是 EE05。
 
-## 运行流程
+## 运行流程与 Flash 图片缓存
 
 ```
-上电 → 白屏清屏 → 连 Wi-Fi → GET /api/gallery/manifest
-     → 校验 width/height 为 800x480 → GET /api/gallery/images/<id>/raw
-     → 48000 字节直接写入帧缓冲 → GxEPD2 刷新显示
-KEY1 → index-1 → 重新拉 raw → 刷新
-KEY2 → index+1 → 重新拉 raw → 刷新
+上电 / 按 RESET 重启
+  → 挂载 LittleFS（分区 spiffs，1.5MB，约可缓存 30 张 48KB 图）
+  → 读取本地缓存清单 /img/manifest.txt
+  → 连 Wi-Fi
+       ├─ 成功：GET /api/gallery/manifest（校验 800x480）
+       │        → 逐张检查 /img/<id>.raw：缺失或尺寸不对就下载并原子写入 Flash
+       │        → 删除后端已不存在的缓存文件 → 保存新清单 → 显示第 1 张
+       └─ 失败：保留原清单，直接显示 Flash 中缓存的图片（断网可用）
+KEY1 短按 → index-1 → 从 Flash 读 48000 字节 → 全刷
+KEY2 短按 → index+1 → 从 Flash 读 48000 字节 → 全刷
+KEY3 长按 3 秒 → 清 NVS（保留图片缓存）→ 重启进入扫码配网
 ```
 
-KEY3 长按 3 秒重置配网；EE05 只有 3 个用户按键（第 4 个为板载 RESET）。
+- 手机在管理页上传/删除图片后，**按一次 RESET 重启设备**即可看到最新图片组；无需重新烧录，也不再需要长按 KEY1。
+- 缓存空间不足时自动按文件名淘汰最旧缓存；写入先落 `.tmp` 再改名，避免断电损坏。
+- Wi-Fi 连不上但本地有缓存时，设备仍可翻页查看缓存图片（串口会提示长按 KEY3 配网）；完全没有缓存时才自动进入配网模式。
 
 ## 串口调试
 
@@ -108,13 +119,15 @@ KEY3 长按 3 秒重置配网；EE05 只有 3 个用户按键（第 4 个为板�
 [QuickShow] boot
 [QuickShow] connecting WiFi....
 [QuickShow] IP: 192.168.1.50
-[QuickShow] manifest OK: 2 image(s)
-[QuickShow] render img_a1b2c3d4e5f6 (1/2)
+[QuickShow] manifest OK: 7 image(s)
+[QuickShow] sync OK: 7 image(s), downloaded 7, removed 0, failed 0
+[QuickShow] render img_a1b2c3d4e5f6 (1/7) [cache]
 ```
 
 | 串口信息 | 含义 / 处理 |
 |---|---|
-| `WiFi FAILED` | 自动进入配网模式；也可用手机长按 KEY3 3 秒重新配网 |
+| `sync FAILED -> using N cached image(s)` | 后端不可达，已回退到 Flash 缓存；按 KEY1/KEY2 仍可翻页，恢复网络后按 RESET 重新同步 |
+| `WiFi FAILED` | 有缓存则显示缓存并提示长按 KEY3 配网；无缓存则自动进入配网模式 |
 | `manifest HTTP 0` | 后端没启动，或 IP/端口写错，或电脑防火墙拦截 5080 |
 | `size mismatch` | 后端 `ImageLibrary:Width/Height` 与固件 `EPD_WIDTH/HEIGHT` 不一致 |
 | `raw short read` | 网络不稳，或后端处理图片超时（加大 `http.setTimeout`） |
@@ -123,7 +136,8 @@ KEY3 长按 3 秒重置配网；EE05 只有 3 个用户按键（第 4 个为板�
 
 ## 已知限制
 
-- 每次翻页都重新向后端请求 48000 字节并全屏刷新（墨水屏全刷约 1~3 秒），未做本地缓存。
+- 图片缓存容量受 `spiffs` 分区限制（默认 1.5MB，约 30 张）；超出后自动淘汰旧缓存。
+- 每次翻页仍做一次全屏刷新（UC8179 全刷约 4.8 秒），但数据直接从 Flash 读取，不依赖网络。
 - 图片数量无硬编码上限，但 manifest 全部存进 ESP32 内存；几百张以上建议后端分页。
 - 配网页仅在设备 AP（192.168.4.1）下可访问，无认证；AP 密码可在 `config.local.h` 修改。
 - 若使用非 EE05 扩展板，需按实际原理图在 `config.local.h` 覆盖屏幕与按键引脚。

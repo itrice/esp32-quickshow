@@ -1,11 +1,12 @@
 /*
  * QuickShow - Seeed XIAO ESP32S3 + 7.5" ePaper (800x480)
  *
- * 配网：连不上 Wi-Fi 或长按 KEY3 3 秒 -> AP 热点 + 墨水屏二维码 -> 手机配网
- * 正常：读 NVS 配置 -> 连 Wi-Fi -> 拉取 manifest -> 显示第 1 张
- * EE04 按键：KEY1(D1/GPIO2): 上一张   KEY2(D2/GPIO3): 下一张   KEY3(D4/GPIO5) 长按: 重置配网
+ * 启动：读 NVS 配置 -> 连 Wi-Fi -> 主动同步后端图片到 Flash(LittleFS) 缓存 -> 显示第 1 张；
+ *       后端/网络不可达时回退显示 Flash 中已缓存的图片（断网也能翻页）。
+ * 配网：首次无配置、无缓存且连不上 Wi-Fi，或长按 KEY3 3 秒清 NVS -> AP 热点 + 二维码 -> 手机配网
+ * EE04 按键：KEY1(D1/GPIO2): 上一张   KEY2(D2/GPIO3): 下一张   KEY3(D4/GPIO5) 长按 3 秒: 清 NVS 重新配网
  *
- * 后端返回 1-bit 原始位图（48000 字节），固件无需解码，直接送屏幕。
+ * 后端返回 1-bit 原始位图（48000 字节），固件无需解码，直接存 Flash / 送屏幕。
  */
 
 #include <Arduino.h>
@@ -15,6 +16,7 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include <LittleFS.h>
 #include <GxEPD2_BW.h>
 #include <qrcode.h>
 #include <vector>
@@ -29,6 +31,10 @@ DisplayType display(epd);
 
 static constexpr size_t FB_BYTES = (EPD_WIDTH / 8) * EPD_HEIGHT;  // 800x480 -> 48000
 static uint8_t framebuf[FB_BYTES];
+
+// ---------------------------------------------------------------- Flash 图片缓存
+static const char* CACHE_DIR = "/img";
+static const char* LOCAL_MANIFEST_PATH = "/img/manifest.txt";
 
 // ---------------------------------------------------------------- 持久化配置
 static String wifiSsid;
@@ -92,8 +98,17 @@ void saveConfig(const String& ssid, const String& pass, const String& api);
 void clearConfig();
 bool connectWiFi();
 void ensureWiFi();
-bool fetchManifest();
+bool fetchManifest(std::vector<String>& outIds);
 bool fetchRaw(const String& id);
+bool syncFromServer();
+bool isValidImageId(const String& id);
+String cachedRawPath(const String& id);
+bool loadCachedRaw(const String& id);
+bool saveCachedRaw(const String& id);
+void removeCachedRaw(const String& id);
+void freeCacheSpace(size_t need, const String& keepPath);
+void loadLocalManifest();
+void saveLocalManifest();
 void renderCurrent();
 void startProvisioning();
 void renderProvisionPage();
@@ -123,6 +138,13 @@ void setup()
     display.firstPage();
     do { display.fillScreen(GxEPD_WHITE); } while (display.nextPage());
 
+    if (!LittleFS.begin(true)) {
+        Serial.println("[QuickShow] LittleFS mount FAILED; cache disabled");
+    } else {
+        LittleFS.mkdir(CACHE_DIR);
+        loadLocalManifest();
+    }
+
     loadConfig();
     if (wifiSsid.isEmpty() || wifiSsid == "YOUR_WIFI_SSID") {
         Serial.println("[QuickShow] no WiFi config -> provisioning");
@@ -130,14 +152,16 @@ void setup()
         return;
     }
     if (!connectWiFi()) {
-        startProvisioning();
+        if (!imageIds.empty()) {
+            Serial.println("[QuickShow] WiFi FAILED -> using cached images (hold KEY3 3s to provision)");
+            needRender = true;
+        } else {
+            startProvisioning();
+        }
         return;
     }
-    if (fetchManifest()) {
-        renderCurrent();
-    } else {
-        Serial.println("[QuickShow] manifest failed; check API_BASE_URL and server");
-    }
+    syncFromServer();   // 成功则刷新 Flash 缓存，失败则保留缓存
+    needRender = true;
 }
 
 // ---------------------------------------------------------------- loop
@@ -380,7 +404,7 @@ void handleSave()
 }
 
 // ---------------------------------------------------------------- manifest
-bool fetchManifest()
+bool fetchManifest(std::vector<String>& outIds)
 {
     if (WiFi.status() != WL_CONNECTED) return false;
 
@@ -421,15 +445,14 @@ bool fetchManifest()
         return false;
     }
 
-    imageIds.clear();
+    outIds.clear();
     JsonArray items = doc["items"].as<JsonArray>();
     for (JsonObject item : items) {
         String id = item["id"].as<String>();
-        if (id.length() > 0) imageIds.push_back(id);
+        if (isValidImageId(id)) outIds.push_back(id);
     }
 
-    if (currentIndex >= (int)imageIds.size()) currentIndex = 0;
-    Serial.printf("[QuickShow] manifest OK: %d image(s)\n", imageIds.size());
+    Serial.printf("[QuickShow] manifest OK: %d image(s)\n", (int)outIds.size());
     return true;
 }
 
@@ -482,19 +505,216 @@ bool fetchRaw(const String& id)
     return true;
 }
 
+// ---------------------------------------------------------------- Flash 缓存
+bool isValidImageId(const String& id)
+{
+    if (id.length() == 0 || id.length() > 64) return false;
+    for (int i = 0; i < id.length(); i++) {
+        char c = id[i];
+        if (!isalnum((unsigned char)c) && c != '_' && c != '-') return false;
+    }
+    return true;
+}
+
+String cachedRawPath(const String& id)
+{
+    return String(CACHE_DIR) + "/" + id + ".raw";
+}
+
+static size_t cacheFileSize(const String& path)
+{
+    if (!LittleFS.exists(path)) return 0;
+    File f = LittleFS.open(path, "r");
+    if (!f) return 0;
+    size_t n = f.size();
+    f.close();
+    return n;
+}
+
+// 空间不足时淘汰最旧的缓存文件（按文件名字典序），保留 keepPath
+void freeCacheSpace(size_t need, const String& keepPath)
+{
+    size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
+    if (freeBytes >= need) return;
+
+    std::vector<String> victims;
+    File root = LittleFS.open(CACHE_DIR);
+    if (!root) return;
+    File f = root.openNextFile();
+    while (f) {
+        String path = String(f.name());
+        if (path.length() == 0 || path[0] != '/') path = String(CACHE_DIR) + "/" + path;
+        if (path.endsWith(".raw") && path != keepPath) victims.push_back(path);
+        f = root.openNextFile();
+    }
+    root.close();
+
+    for (size_t i = 0; i < victims.size(); i++) {
+        for (size_t j = i + 1; j < victims.size(); j++) {
+            if (victims[j] < victims[i]) {
+                String t = victims[i]; victims[i] = victims[j]; victims[j] = t;
+            }
+        }
+    }
+    for (const String& path : victims) {
+        freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
+        if (freeBytes >= need) break;
+        Serial.printf("[QuickShow] evict cache %s\n", path.c_str());
+        LittleFS.remove(path);
+    }
+}
+
+void removeCachedRaw(const String& id)
+{
+    if (isValidImageId(id)) LittleFS.remove(cachedRawPath(id));
+}
+
+bool loadCachedRaw(const String& id)
+{
+    if (!isValidImageId(id)) return false;
+    File f = LittleFS.open(cachedRawPath(id), "r");
+    if (!f) return false;
+    if (f.size() != FB_BYTES) {
+        f.close();
+        return false;
+    }
+    size_t got = f.read(framebuf, FB_BYTES);
+    f.close();
+    return got == FB_BYTES;
+}
+
+// 先写 .tmp 再替换，避免断电留下半张损坏的图
+bool saveCachedRaw(const String& id)
+{
+    if (!isValidImageId(id) || !LittleFS.exists(CACHE_DIR)) return false;
+    String path = cachedRawPath(id);
+    String tmp = path + ".tmp";
+    LittleFS.remove(tmp);
+    freeCacheSpace(FB_BYTES + 4096, path);
+
+    File f = LittleFS.open(tmp, "w");
+    if (!f) {
+        Serial.printf("[QuickShow] cache open failed: %s\n", tmp.c_str());
+        return false;
+    }
+    size_t written = f.write(framebuf, FB_BYTES);
+    f.close();
+    if (written != FB_BYTES) {
+        LittleFS.remove(tmp);
+        return false;
+    }
+    LittleFS.remove(path);
+    if (!LittleFS.rename(tmp, path)) {
+        LittleFS.remove(tmp);
+        return false;
+    }
+    return true;
+}
+
+void loadLocalManifest()
+{
+    imageIds.clear();
+    File f = LittleFS.open(LOCAL_MANIFEST_PATH, "r");
+    if (!f) return;
+    while (f.available()) {
+        String line = f.readStringUntil('\n');
+        line.trim();
+        if (isValidImageId(line)) imageIds.push_back(line);
+    }
+    f.close();
+    Serial.printf("[QuickShow] local cache manifest: %d image(s)\n", (int)imageIds.size());
+}
+
+void saveLocalManifest()
+{
+    File f = LittleFS.open(LOCAL_MANIFEST_PATH, "w");
+    if (!f) {
+        Serial.println("[QuickShow] save local manifest FAILED");
+        return;
+    }
+    for (const String& id : imageIds) {
+        f.println(id);
+    }
+    f.close();
+}
+
+// ---------------------------------------------------------------- 启动同步
+bool syncFromServer()
+{
+    std::vector<String> serverIds;
+    if (!fetchManifest(serverIds)) {
+        Serial.printf("[QuickShow] sync FAILED -> using %d cached image(s)\n", (int)imageIds.size());
+        return false;
+    }
+
+    int downloaded = 0, removed = 0, failed = 0;
+    for (const String& id : serverIds) {
+        if (cacheFileSize(cachedRawPath(id)) == FB_BYTES) continue;  // 已是最新缓存
+        if (!fetchRaw(id)) {
+            Serial.printf("[QuickShow] download failed: %s\n", id.c_str());
+            failed++;
+            continue;
+        }
+        if (saveCachedRaw(id)) downloaded++;
+        else {
+            Serial.printf("[QuickShow] cache save failed: %s\n", id.c_str());
+            failed++;
+        }
+    }
+
+    // 清理后端已删除的图片缓存
+    std::vector<String> stale;
+    File root = LittleFS.open(CACHE_DIR);
+    if (root) {
+        File f = root.openNextFile();
+        while (f) {
+            String path = String(f.name());
+            if (path.length() == 0 || path[0] != '/') path = String(CACHE_DIR) + "/" + path;
+            if (path.endsWith(".raw")) {
+                String name = path.substring(path.lastIndexOf('/') + 1, path.length() - 4);
+                bool onServer = false;
+                for (const String& id : serverIds) {
+                    if (id == name) { onServer = true; break; }
+                }
+                if (!onServer) stale.push_back(name);
+            }
+            f = root.openNextFile();
+        }
+        root.close();
+    }
+    for (const String& name : stale) {
+        removeCachedRaw(name);
+        removed++;
+        Serial.printf("[QuickShow] cache removed: %s\n", name.c_str());
+    }
+
+    imageIds = serverIds;
+    saveLocalManifest();
+    if (currentIndex >= (int)imageIds.size()) currentIndex = 0;
+    Serial.printf("[QuickShow] sync OK: %d image(s), downloaded %d, removed %d, failed %d\n",
+                  (int)imageIds.size(), downloaded, removed, failed);
+    return true;
+}
+
 // ---------------------------------------------------------------- render
 void renderCurrent()
 {
     if (imageIds.empty()) return;
 
     const String& id = imageIds[currentIndex];
-    if (!fetchRaw(id)) {
-        Serial.println("[QuickShow] fetch raw failed, keep previous image");
-        return;
+    bool fromCache = loadCachedRaw(id);
+    if (!fromCache) {
+        if (WiFi.status() == WL_CONNECTED && fetchRaw(id)) {
+            saveCachedRaw(id);
+        } else {
+            Serial.printf("[QuickShow] image unavailable (offline & not cached): %s\n", id.c_str());
+            return;
+        }
     }
 
-    Serial.printf("[QuickShow] render %s (%d/%d)\n",
-                  id.c_str(), currentIndex + 1, imageIds.size());
+    Serial.printf("[QuickShow] render %s (%d/%d) [%s]\n",
+                  id.c_str(), currentIndex + 1, (int)imageIds.size(),
+                  fromCache ? "cache" : "http");
 
     display.firstPage();
     do {
@@ -523,7 +743,7 @@ void handleKeys()
             } else if (i == 2 && !keyLongFired[i] &&
                        (now - keyDownAt[i] >= PROVISION_KEY_HOLD_MS)) {
                 keyLongFired[i] = true;
-                Serial.println("[QuickShow] KEY3 long press -> reset & provision");
+                Serial.println("[QuickShow] KEY3 long press -> clear NVS & provision (cache kept)");
                 clearConfig();
                 restartAt = millis() + 300;
             }
